@@ -30,6 +30,7 @@ export class MailService {
           name: data.name,
           email: data.email,
           loginUrl: data.loginUrl || process.env.APP_URL,
+          formatDate: new Date().toLocaleString(),
         },
       });
 
@@ -40,7 +41,7 @@ export class MailService {
         `Failed to send welcome email to ${data.email}:`,
         error,
       );
-      return false;
+      throw error;
     }
   }
 
@@ -64,7 +65,7 @@ export class MailService {
         `Failed to send forgot password OTP to ${data.email}:`,
         error,
       );
-      return false;
+      throw error;
     }
   }
 
@@ -78,6 +79,7 @@ export class MailService {
           name: data.name,
           otp: data.otp,
           expiryMinutes: data.expiryMinutes || 10,
+          formatDate: new Date().toLocaleString(),
         },
       });
 
@@ -85,7 +87,7 @@ export class MailService {
       return true;
     } catch (error) {
       this.logger.error(`Failed to send sign-in OTP to ${data.email}:`, error);
-      return false;
+      throw error;
     }
   }
 }
