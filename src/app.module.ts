@@ -6,6 +6,7 @@ import { AuthModule } from './auth/auth.module';
 import { MailerModule as InternalMailerModule } from './mailer/mailer.module';
 import { ConfigModule } from '@nestjs/config';
 import { MailerModule } from '@nestjs-modules/mailer';
+import { HandlebarsAdapter } from '@nestjs-modules/mailer/dist/adapters/handlebars.adapter';
 
 @Module({
   imports: [
@@ -22,6 +23,21 @@ import { MailerModule } from '@nestjs-modules/mailer';
         auth: {
           user: process.env.EMAIL_USERNAME,
           pass: process.env.EMAIL_PASSWORD,
+        },
+      },
+      template: {
+        dir: __dirname + '/mailer/templates',
+        adapter: new HandlebarsAdapter(),
+        options: {
+          strict: true,
+        },
+      },
+      options: {
+        partials: {
+          dir: __dirname + '/mailer/templates',
+          options: {
+            strict: true,
+          },
         },
       },
     }),

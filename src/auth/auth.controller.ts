@@ -16,6 +16,10 @@ import {
 import { AuthService, UserI } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { SendLoginOtpDto } from './dto/send-login-otp.dto';
+import { VerifyLoginOtpDto } from './dto/verify-login-otp.dto';
+import { SendPasswordResetDto } from './dto/send-password-reset.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { AuthResponse } from './interfaces/auth-response.interface';
 import { Public } from './decorators/public.decorator';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -207,6 +211,85 @@ export class AuthController {
   @Post('login')
   async login(@Body(ValidationPipe) loginDto: LoginDto): Promise<AuthResponse> {
     return this.authService.login(loginDto);
+  }
+
+  @Public()
+  @ApiOperation({
+    summary: 'Send login OTP',
+    description:
+      'Sends a one-time password (OTP) to the specified email if the account exists.',
+  })
+  @ApiResponse({ status: 200, description: 'OTP sent (if account exists).' })
+  @ApiBody({ type: SendLoginOtpDto })
+  @Post('login/otp/send')
+  async sendLoginOtp(
+    @Body(ValidationPipe) sendLoginOtpDto: SendLoginOtpDto,
+  ): Promise<{ message: string }> {
+    await this.authService.sendLoginOtp(sendLoginOtpDto.email);
+    return {
+      message: 'If an account exists for this email, an OTP has been sent.',
+    };
+  }
+
+  @Public()
+  @ApiOperation({
+    summary: 'Verify login OTP',
+    description: 'Verifies the provided OTP and returns a JWT on success.',
+  })
+  @ApiResponse({ status: 200, description: 'OTP verified successfully.' })
+  @ApiResponse({ status: 401, description: 'Invalid or expired OTP.' })
+  @ApiBody({ type: VerifyLoginOtpDto })
+  @Post('login/otp/verify')
+  async verifyLoginOtp(
+    @Body(ValidationPipe) verifyLoginOtpDto: VerifyLoginOtpDto,
+  ): Promise<AuthResponse> {
+    return this.authService.verifyLoginOtp(
+      verifyLoginOtpDto.email,
+      verifyLoginOtpDto.otp,
+    );
+  }
+
+  @Public()
+  @ApiOperation({
+    summary: 'Request password reset OTP',
+    description:
+      'Sends a password reset OTP to the specified email if the account exists.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Password reset OTP sent (if account exists).',
+  })
+  @ApiBody({ type: SendPasswordResetDto })
+  @Post('password/reset/request')
+  async sendPasswordReset(
+    @Body(ValidationPipe) sendPasswordResetDto: SendPasswordResetDto,
+  ): Promise<{ message: string }> {
+    await this.authService.sendPasswordResetToken(sendPasswordResetDto.email);
+    return {
+      message:
+        'If an account exists for this email, a password reset OTP has been sent.',
+    };
+  }
+
+  @Public()
+  @ApiOperation({
+    summary: 'Reset password with OTP',
+    description:
+      'Resets the password for the account associated with the provided OTP.',
+  })
+  @ApiResponse({ status: 200, description: 'Password reset successful.' })
+  @ApiResponse({ status: 401, description: 'Invalid or expired reset OTP.' })
+  @ApiBody({ type: ResetPasswordDto })
+  @Post('password/reset/confirm')
+  async resetPassword(
+    @Body(ValidationPipe) resetPasswordDto: ResetPasswordDto,
+  ): Promise<{ message: string }> {
+    await this.authService.resetPassword(
+      resetPasswordDto.token,
+      resetPasswordDto.password,
+      resetPasswordDto.email,
+    );
+    return { message: 'Password reset successful.' };
   }
 
   @UseGuards(JwtAuthGuard)

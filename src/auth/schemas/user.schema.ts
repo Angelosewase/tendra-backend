@@ -25,6 +25,18 @@ export class User {
 
   @Prop({ default: Date.now })
   lastLogin?: Date;
+
+  @Prop()
+  loginOtp?: string;
+
+  @Prop()
+  loginOtpExpires?: Date;
+
+  @Prop()
+  resetToken?: string;
+
+  @Prop()
+  resetTokenExpires?: Date;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

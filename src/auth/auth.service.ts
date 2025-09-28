@@ -13,6 +13,7 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { AuthResponse } from './interfaces/auth-response.interface';
 import { JwtPayload } from './interfaces/jwt-payload.interface';
+import { MailService } from 'src/mailer/mailer.service';
 
 export interface UserI {
   _id: string;
@@ -23,13 +24,20 @@ export interface UserI {
   phone?: string;
   isActive: boolean;
   lastLogin?: Date;
+  loginOtp?: string;
+  loginOtpExpires?: Date;
+  resetToken?: string;
+  resetTokenExpires?: Date;
 }
 
 @Injectable()
 export class AuthService {
+  private readonly OTP_EXPIRATION_MINUTES = 5;
+  private readonly RESET_TOKEN_EXPIRATION_MINUTES = 5;
   constructor(
     @InjectModel(User.name) private userModel: Model<UserDocument>,
-    private jwtService: JwtService,
+    private readonly jwtService: JwtService,
+    private readonly mailService: MailService,
   ) {}
 
   async register(registerDto: RegisterDto): Promise<AuthResponse> {
@@ -62,6 +70,12 @@ export class AuthService {
       email: savedUser.email,
     };
     const access_token = this.jwtService.sign(payload);
+
+    await this.mailService.sendWelcomeEmail({
+      name: savedUser.firstName,
+      email: savedUser.email,
+      loginUrl: process.env.APP_URL || '',
+    });
 
     return {
       access_token,
@@ -122,5 +136,116 @@ export class AuthService {
 
   generateToken(payload: JwtPayload): string {
     return this.jwtService.sign(payload);
+  }
+
+  generateOtp(): string {
+    return Math.floor(100000 + Math.random() * 900000).toString();
+  }
+
+  async sendLoginOtp(email: string): Promise<void> {
+    const user = await this.userModel.findOne({ email });
+    if (!user) {
+      return;
+    }
+
+    const otp = this.generateOtp();
+    const expiration = new Date();
+    expiration.setMinutes(
+      expiration.getMinutes() + this.OTP_EXPIRATION_MINUTES,
+    );
+
+    user.loginOtp = otp;
+    user.loginOtpExpires = expiration;
+    await user.save();
+
+    // Send OTP via email
+    await this.mailService.sendSignInOtp({
+      name: user.firstName + ' ' + user.lastName,
+      email,
+      otp,
+      expiryMinutes: this.OTP_EXPIRATION_MINUTES,
+    });
+  }
+
+  async verifyLoginOtp(email: string, otp: string): Promise<AuthResponse> {
+    const user: any = await this.userModel.findOne({
+      email,
+      loginOtp: otp,
+      loginOtpExpires: { $gt: new Date() },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('Invalid or expired OTP');
+    }
+
+    // Clear OTP after successful verification
+    user.loginOtp = undefined;
+    user.loginOtpExpires = undefined;
+    await user.save();
+
+    // Update last login
+    user.lastLogin = new Date();
+    await user.save();
+
+    const payload: JwtPayload = { sub: user._id.toString(), email: user.email };
+    const access_token = this.jwtService.sign(payload);
+
+    return {
+      access_token,
+      user: {
+        id: user._id.toString(),
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+      },
+    };
+  }
+
+  async sendPasswordResetToken(email: string): Promise<void> {
+    const user = await this.userModel.findOne({ email });
+    if (!user) {
+      // Don't reveal if user exists or not for security
+      return;
+    }
+
+    const token = this.generateOtp();
+    const expiration = new Date();
+    expiration.setMinutes(
+      expiration.getMinutes() + this.RESET_TOKEN_EXPIRATION_MINUTES,
+    );
+
+    user.resetToken = token;
+    user.resetTokenExpires = expiration;
+    await user.save();
+
+    // Send reset token via email
+    await this.mailService.sendForgotPasswordOtp({
+      name: user.firstName + ' ' + user.lastName,
+      email,
+      otp: token,
+      expiryMinutes: this.RESET_TOKEN_EXPIRATION_MINUTES,
+    });
+  }
+
+  async resetPassword(
+    token: string,
+    newPassword: string,
+    email: string,
+  ): Promise<void> {
+    const user = await this.userModel.findOne({
+      resetToken: token,
+      resetTokenExpires: { $gt: new Date() },
+      email,
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('Invalid or expired reset token');
+    }
+
+    const saltRounds = 12;
+    user.password = await bcrypt.hash(newPassword, saltRounds);
+    user.resetToken = undefined;
+    user.resetTokenExpires = undefined;
+    await user.save();
   }
 }

@@ -11,6 +11,7 @@ async function bootstrap() {
     .setDescription('Tendra backend service api documentation')
     .setVersion('1.0')
     .addTag('tendra')
+    .setBasePath('/api')
     .build();
   const documentFactory = () => SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('docs', app, documentFactory);
