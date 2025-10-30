@@ -489,7 +489,7 @@ export class StorageService {
   /**
    * Get public URL for a file
    */
-  private getPublicUrl(key: string): string {
+  getPublicUrl(key: string): string {
     if (this.publicUrl) {
       return `${this.publicUrl}/${key}`;
     }

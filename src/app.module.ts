@@ -8,7 +8,6 @@ import { ConfigModule } from '@nestjs/config';
 import { MailerModule } from '@nestjs-modules/mailer';
 import { HandlebarsAdapter } from '@nestjs-modules/mailer/dist/adapters/handlebars.adapter';
 import { BusinessModule } from './business/business.module';
-import { DocumentsModule } from './documents/documents.module';
 import { StorageModule } from './storage/storage.module';
 
 @Module({
@@ -45,7 +44,6 @@ import { StorageModule } from './storage/storage.module';
       },
     }),
     BusinessModule,
-    DocumentsModule,
     StorageModule,
   ],
   controllers: [AppController],
