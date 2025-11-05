@@ -107,30 +107,92 @@ export class Contact {
 export const ContactSchema = SchemaFactory.createForClass(Contact);
 
 @Schema()
+export class Director {
+  @Prop({ required: true }) name: string;
+  @Prop() position?: string;
+  @Prop() idNumber?: string;
+  @Prop() nationality?: string;
+}
+
+export const DirectorSchema = SchemaFactory.createForClass(Director);
+
+@Schema()
+export class Shareholder {
+  @Prop({ required: true }) name: string;
+  @Prop() percentage?: string;
+}
+
+export const ShareholderSchema = SchemaFactory.createForClass(Shareholder);
+
+@Schema()
+export class BankingInfo {
+  @Prop() bankName?: string;
+  @Prop() accountName?: string;
+  @Prop() accountNumber?: string;
+  @Prop() branch?: string;
+  @Prop() swiftCode?: string;
+}
+
+export const BankingInfoSchema = SchemaFactory.createForClass(BankingInfo);
+
+@Schema()
 export class Business {
   @Prop({ required: true, trim: true }) name: string;
+  @Prop() tradingName?: string;
 
   @Prop({ unique: true, sparse: true, index: true })
   registrationNumber?: string;
+  @Prop() registrationDate?: Date;
+  @Prop() businessType?: string;
   @Prop({ index: true }) taxId?: string;
+  @Prop() taxIdentificationNumber?: string;
 
   @Prop() industry?: string;
   @Prop() description?: string;
 
+  // Address fields
+  @Prop() addressLine1?: string;
+  @Prop() addressLine2?: string;
+  @Prop() city?: string;
+  @Prop() region?: string;
+  @Prop() postalCode?: string;
+  @Prop() country?: string;
+
+  // Contact
   @Prop({ type: ContactSchema }) contact?: Contact;
+  @Prop() email?: string;
+  @Prop() phoneNumber?: string;
+  @Prop() website?: string;
+
+  // Ownership
+  @Prop() ownershipType?: string;
+  @Prop() numberOfEmployees?: string;
+  @Prop({ type: [DirectorSchema], default: [] }) directors?: Director[];
+  @Prop({ type: [ShareholderSchema], default: [] }) shareholders?: Shareholder[];
+
+  // Licensing
+  @Prop() businessLicenseNumber?: string;
+  @Prop() businessLicenseExpiry?: Date;
+
+  // Banking
+  @Prop({ type: BankingInfoSchema }) bankingInfo?: BankingInfo;
+
+  // Business Capacity
+  @Prop() annualTurnover?: string;
+  @Prop() yearsInOperation?: string;
+  @Prop() mainClients?: string;
+  @Prop() coreCompetencies?: string;
+
+  // Verification
+  @Prop({ default: 'pending' }) verificationStatus?: string;
 
   @Prop() logoUrl?: string;
-
   @Prop({ type: [FileMetaSchema], default: [] }) documents: FileMeta[];
-
   @Prop({ type: FinancialsSchema }) financials?: Financials;
-
   @Prop({ type: [EmployeeSchema], default: [] }) employees?: Employee[];
   @Prop({ type: [AssetSchema], default: [] }) assets?: Asset[];
-
   @Prop({ type: [PastProjectSchema], default: [] })
   pastProjects?: PastProject[];
-
   @Prop({ type: Types.ObjectId, ref: 'User' }) owner?: Types.ObjectId;
   @Prop({ default: true }) isActive?: boolean;
   @Prop() tags?: string[];

@@ -12,6 +12,17 @@ async function bootstrap() {
     .setVersion('1.0')
     .addTag('tendra')
     .setBasePath('/api')
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        name: 'JWT',
+        description: 'Enter JWT token',
+        in: 'header',
+      },
+      'bearer', // This name here is important for matching up with @ApiBearerAuth() in your controller!
+    )
     .build();
   const documentFactory = () => SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('docs', app, documentFactory);

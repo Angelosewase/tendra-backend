@@ -12,13 +12,12 @@ import { StorageModule } from './storage/storage.module';
 
 @Module({
   imports: [
+    ConfigModule.forRoot({ envFilePath: '.env', isGlobal: true }),
     MongooseModule.forRoot(
-      process.env.DATABASE_URL ??
-        'mongodb+srv://sewasejo8:NBvKF3PGIoIK8OOh@cluster0.lyd31ue.mongodb.net/tendra',
+      'mongodb+srv://sewasejo8:RKks7KYCWshpA91Z@cluster0.lyd31ue.mongodb.net/tendra',
     ),
     AuthModule,
     InternalMailerModule,
-    ConfigModule.forRoot({ envFilePath: '.env', isGlobal: true }),
     MailerModule.forRoot({
       transport: {
         host: process.env.EMAIL_HOST,
