@@ -9,6 +9,7 @@ import { MailerModule } from '@nestjs-modules/mailer';
 import { HandlebarsAdapter } from '@nestjs-modules/mailer/dist/adapters/handlebars.adapter';
 import { StorageModule } from './storage/storage.module';
 import { LoggingMiddleware } from './common/middleware/logging.middleware';
+import { TenderExtractionModule } from './tender-extraction/tender-extraction.module';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { LoggingMiddleware } from './common/middleware/logging.middleware';
       },
     }),
     StorageModule,
+    TenderExtractionModule,
   ],
   controllers: [AppController],
   providers: [AppService],
