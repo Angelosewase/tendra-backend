@@ -65,9 +65,11 @@ export class AuthService {
       throw new InternalServerErrorException('User not saved');
     }
 
+    // Clean JWT payload with required 'sub' and optional fields
     const payload: JwtPayload = {
       sub: savedUser._id.toString(),
       email: savedUser.email,
+      // role can be added here if user schema includes it
     };
     const access_token = this.jwtService.sign(payload);
 
@@ -104,7 +106,12 @@ export class AuthService {
     await this.userModel.findByIdAndUpdate(user._id.toString(), {
       lastLogin: new Date(),
     });
-    const payload: JwtPayload = { sub: user._id.toString(), email: user.email };
+    // Clean JWT payload with required 'sub' and optional fields
+    const payload: JwtPayload = {
+      sub: user._id.toString(),
+      email: user.email,
+      // role can be added here if user schema includes it
+    };
     const access_token = this.jwtService.sign(payload);
 
     return {
@@ -187,7 +194,12 @@ export class AuthService {
     user.lastLogin = new Date();
     await user.save();
 
-    const payload: JwtPayload = { sub: user._id.toString(), email: user.email };
+    // Clean JWT payload with required 'sub' and optional fields
+    const payload: JwtPayload = {
+      sub: user._id.toString(),
+      email: user.email,
+      // role can be added here if user schema includes it
+    };
     const access_token = this.jwtService.sign(payload);
 
     return {

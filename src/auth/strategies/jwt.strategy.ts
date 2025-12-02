@@ -11,10 +11,18 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     private authService: AuthService,
     private configService: ConfigService,
   ) {
+    const publicKey = configService.get<string>('JWT_PUBLIC_KEY');
+    if (!publicKey) {
+      throw new Error(
+        'JWT_PUBLIC_KEY is required in environment variables. Run scripts/generate-rsa-keys.js to generate keys.',
+      );
+    }
+
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: configService.get<string>('JWT_SECRET') || 'your-secret-key',
+      secretOrKey: publicKey.replace(/\\n/g, '\n'),
+      algorithms: ['RS256'],
     });
   }
 

@@ -15,12 +15,25 @@ import { MailerModule } from '../mailer/mailer.module';
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
-      useFactory: async (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET') || 'your-secret-key',
-        signOptions: {
-          expiresIn: '24h',
-        },
-      }),
+      useFactory: async (configService: ConfigService) => {
+        const privateKey = configService.get<string>('JWT_PRIVATE_KEY');
+        if (!privateKey) {
+          throw new Error(
+            'JWT_PRIVATE_KEY is required in environment variables. Run scripts/generate-rsa-keys.js to generate keys.',
+          );
+        }
+
+        return {
+          privateKey: privateKey.replace(/\\n/g, '\n'),
+          publicKey: configService
+            .get<string>('JWT_PUBLIC_KEY')
+            ?.replace(/\\n/g, '\n'),
+          signOptions: {
+            algorithm: 'RS256',
+            expiresIn: '1d', // 1 day
+          },
+        };
+      },
       inject: [ConfigService],
     }),
     MongooseModule.forFeature([{ name: User.name, schema: UserSchema }]),
