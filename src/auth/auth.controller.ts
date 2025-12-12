@@ -21,6 +21,7 @@ import { VerifyLoginOtpDto } from './dto/verify-login-otp.dto';
 import { SendPasswordResetDto } from './dto/send-password-reset.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { AuthResponse } from './interfaces/auth-response.interface';
+import { JwtPayload } from './interfaces/jwt-payload.interface';
 import { Public } from './decorators/public.decorator';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import * as userSchema from './schemas/user.schema';
@@ -408,7 +409,12 @@ export class AuthController {
   refresh(@CurrentUser() user: userSchema.UserDocument): {
     access_token: string;
   } {
-    const payload = { sub: (user as UserI)._id.toString(), email: user.email };
+    // Clean JWT payload with required 'sub' and optional fields
+    const payload: JwtPayload = {
+      sub: (user as UserI)._id.toString(),
+      email: user.email,
+      // role can be added here if user schema includes it
+    };
 
     return { access_token: this.authService.generateToken(payload) };
   }

@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -7,16 +7,18 @@ import { MailerModule as InternalMailerModule } from './mailer/mailer.module';
 import { ConfigModule } from '@nestjs/config';
 import { MailerModule } from '@nestjs-modules/mailer';
 import { HandlebarsAdapter } from '@nestjs-modules/mailer/dist/adapters/handlebars.adapter';
+import { StorageModule } from './storage/storage.module';
+import { LoggingMiddleware } from './common/middleware/logging.middleware';
+import { TenderExtractionModule } from './tender-extraction/tender-extraction.module';
 
 @Module({
   imports: [
+    ConfigModule.forRoot({ envFilePath: '.env', isGlobal: true }),
     MongooseModule.forRoot(
-      process.env.DATABASE_URL ??
-        'mongodb+srv://sewasejo8:NBvKF3PGIoIK8OOh@cluster0.lyd31ue.mongodb.net/tendra',
+      'mongodb+srv://sewasejo8:RKks7KYCWshpA91Z@cluster0.lyd31ue.mongodb.net/tendra',
     ),
     AuthModule,
     InternalMailerModule,
-    ConfigModule.forRoot({ envFilePath: '.env', isGlobal: true }),
     MailerModule.forRoot({
       transport: {
         host: process.env.EMAIL_HOST,
@@ -41,8 +43,14 @@ import { HandlebarsAdapter } from '@nestjs-modules/mailer/dist/adapters/handleba
         },
       },
     }),
+    StorageModule,
+    TenderExtractionModule,
   ],
   controllers: [AppController],
   providers: [AppService],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(LoggingMiddleware).forRoutes('*');
+  }
+}
