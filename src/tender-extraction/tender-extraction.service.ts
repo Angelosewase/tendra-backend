@@ -279,7 +279,7 @@ export class TenderExtractionService {
       apiKey: apiKey || undefined,
     });
 
-    this.model = googleProvider('gemini-1.5-flash');
+    this.model = googleProvider('gemini-2.0-flash');
   }
 
   /**
