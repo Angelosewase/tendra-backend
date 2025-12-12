@@ -10,6 +10,7 @@ import { HandlebarsAdapter } from '@nestjs-modules/mailer/dist/adapters/handleba
 import { StorageModule } from './storage/storage.module';
 import { LoggingMiddleware } from './common/middleware/logging.middleware';
 import { TenderExtractionModule } from './tender-extraction/tender-extraction.module';
+import { DoclingModule } from './docling/docling.module';
 
 @Module({
   imports: [
@@ -45,6 +46,7 @@ import { TenderExtractionModule } from './tender-extraction/tender-extraction.mo
     }),
     StorageModule,
     TenderExtractionModule,
+    DoclingModule,
   ],
   controllers: [AppController],
   providers: [AppService],

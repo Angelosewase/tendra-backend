@@ -23,8 +23,6 @@ import {
   ExtractTenderResponseDto,
 } from './dto/extract-tender.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const { PDFParse } = require('pdf-parse');
 
 /**
  * Controller for tender document extraction using AI
@@ -176,7 +174,7 @@ export class TenderExtractionController {
   @ApiOperation({
     summary: 'Extract tender information from uploaded file',
     description:
-      'Upload a PDF or text file and extract structured tender data using AI (Google Gemini). Requires authentication. Supports PDF and plain text files. Extracts all 32 fields including metadata, scope, requirements, eligibility criteria, evaluation criteria, and contractual information.',
+      'Upload a PDF or text file and extract structured tender data using AI (Google Gemini). Requires authentication. PDF files are converted to markdown using Docling before extraction. Supports PDF and plain text files. Extracts all 32 fields including metadata, scope, requirements, eligibility criteria, evaluation criteria, and contractual information.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -239,7 +237,7 @@ export class TenderExtractionController {
             'No file uploaded',
             'Unsupported file type. Please upload a PDF or text file.',
             'File appears to be empty',
-            'Failed to parse PDF file',
+            'Failed to convert PDF file',
           ],
         },
         error: { type: 'string', example: 'Bad Request' },
@@ -294,37 +292,8 @@ export class TenderExtractionController {
     }
 
     try {
-      let documentText: string;
-
-      // Handle PDF files
-      if (file.mimetype === 'application/pdf' || file.originalname.endsWith('.pdf')) {
-        try {
-          const parser = new PDFParse({ data: file.buffer });
-          const pdfData = await parser.getText();
-          documentText = pdfData.text;
-        } catch (error) {
-          this.logger.error('Error parsing PDF', error);
-          throw new BadRequestException('Failed to parse PDF file');
-        }
-      }
-      // Handle text files
-      else if (
-        file.mimetype.startsWith('text/') ||
-        file.originalname.endsWith('.txt')
-      ) {
-        documentText = file.buffer.toString('utf-8');
-      } else {
-        throw new BadRequestException(
-          'Unsupported file type. Please upload a PDF or text file.',
-        );
-      }
-
-      if (!documentText || documentText.trim().length === 0) {
-        throw new BadRequestException('File appears to be empty');
-      }
-
-      const data = await this.tenderExtractionService.extractTenderData(
-        documentText,
+      const data = await this.tenderExtractionService.extractTenderDataFromFile(
+        file,
       );
 
       return {

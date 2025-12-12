@@ -4,8 +4,8 @@ import { generateObject } from 'ai';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { z } from 'zod';
 import { TenderData } from './interfaces/tender-data.interface';
+import { DoclingService } from '../docling/docling.service';
 
-// Zod schema for structured output
 const ContactDetailsSchema = z
   .object({
     name: z.string().optional(),
@@ -105,136 +105,438 @@ const TenderDataSchema = z.object({
   tenderSubmissionLotNumber: z.string().optional(),
 });
 
+interface ExtractionSection {
+  name: string;
+  description: string;
+  fields: string[];
+  schema: z.ZodObject<any>;
+  priority: number; // Higher priority = extract first
+}
+
 @Injectable()
 export class TenderExtractionService {
   private readonly logger = new Logger(TenderExtractionService.name);
   private readonly model;
+  private readonly MAX_DOCUMENT_LENGTH = 50000; // Truncate very long documents
 
-  constructor(private configService: ConfigService) {
-    // Initialize Google Gemini model
-    // Check for API key in both possible environment variable names
+  private readonly extractionSections: ExtractionSection[] = [
+    {
+      name: 'Basic Metadata',
+      description: 'Tender identification and key dates',
+      priority: 1,
+      fields: [
+        'procuringEntityName',
+        'tenderReferenceNumber',
+        'tenderTitle',
+        'dateOfIssue',
+        'deadlineForSubmission',
+        'tenderOpeningDate',
+      ],
+      schema: z.object({
+        procuringEntityName: z.string().nullable(),
+        tenderReferenceNumber: z.string().nullable(),
+        tenderTitle: z.string().nullable(),
+        dateOfIssue: z.string().nullable(),
+        deadlineForSubmission: z.string().nullable(),
+        tenderOpeningDate: z.string().nullable(),
+      }),
+    },
+    {
+      name: 'Submission & Contact Information',
+      description: 'Where and how to submit, contact details',
+      priority: 1,
+      fields: ['submissionAddress', 'contactDetails'],
+      schema: z.object({
+        submissionAddress: z.string().nullable(),
+        contactDetails: ContactDetailsSchema.nullable(),
+      }),
+    },
+    {
+      name: 'Scope & Technical Requirements',
+      description: 'What work needs to be done and technical specifications',
+      priority: 2,
+      fields: [
+        'scopeOfWork',
+        'technicalSpecifications',
+        'locationOfWork',
+        'timeframe',
+      ],
+      schema: z.object({
+        scopeOfWork: z.string().nullable(),
+        technicalSpecifications: z.array(z.string()).or(z.string()).nullable(),
+        locationOfWork: z.string().nullable(),
+        timeframe: TimeframeSchema.nullable(),
+      }),
+    },
+    {
+      name: 'Budget & Quantities',
+      description: 'Estimated budget and bill of quantities',
+      priority: 2,
+      fields: ['estimatedBudget', 'billOfQuantities'],
+      schema: z.object({
+        estimatedBudget: EstimatedBudgetSchema.nullable(),
+        billOfQuantities: BillOfQuantitiesSchema.nullable(),
+      }),
+    },
+    {
+      name: 'Eligibility & Documentation',
+      description: 'Who can bid and what documentation is required',
+      priority: 3,
+      fields: ['eligibilityCriteria', 'requiredBidderDocumentation'],
+      schema: z.object({
+        eligibilityCriteria: z.array(z.string()).or(z.string()).nullable(),
+        requiredBidderDocumentation: z.array(z.string()).or(z.string()).nullable(),
+      }),
+    },
+    {
+      name: 'Bid Security & Validity',
+      description: 'Bid security requirements and validity period',
+      priority: 3,
+      fields: [
+        'bidSecurity',
+        'bidValidityPeriod',
+        'currencyOfBid',
+        'requiredSubmittals',
+      ],
+      schema: z.object({
+        bidSecurity: BidSecuritySchema.nullable(),
+        bidValidityPeriod: z.string().nullable(),
+        currencyOfBid: z.string().nullable(),
+        requiredSubmittals: z.array(z.string()).or(z.string()).nullable(),
+      }),
+    },
+    {
+      name: 'Legal & Contract Conditions',
+      description: 'Legal terms and contract conditions',
+      priority: 3,
+      fields: ['legalContractConditions'],
+      schema: z.object({
+        legalContractConditions: z.string().nullable(),
+      }),
+    },
+    {
+      name: 'Evaluation & Submission',
+      description: 'How bids will be evaluated and submission requirements',
+      priority: 2,
+      fields: [
+        'evaluationCriteria',
+        'submissionRequirements',
+        'lotting',
+        'tenderSubmissionLotNumber',
+      ],
+      schema: z.object({
+        evaluationCriteria: z.array(z.string()).or(z.string()).nullable(),
+        submissionRequirements: z.array(z.string()).or(z.string()).nullable(),
+        lotting: LottingSchema.nullable(),
+        tenderSubmissionLotNumber: z.string().nullable(),
+      }),
+    },
+    {
+      name: 'Contract Terms',
+      description: 'Contract type, payment terms, and bonds',
+      priority: 3,
+      fields: ['contractType', 'paymentTerms', 'performanceBonds'],
+      schema: z.object({
+        contractType: z.string().nullable(),
+        paymentTerms: z.array(z.string()).or(z.string()).nullable(),
+        performanceBonds: z.array(z.string()).or(z.string()).nullable(),
+      }),
+    },
+    {
+      name: 'Administrative Details',
+      description: 'Language, subcontracting, meetings, and amendments',
+      priority: 4,
+      fields: [
+        'subcontractingRules',
+        'languageRequirement',
+        'preBidMeetingDetails',
+        'amendments',
+      ],
+      schema: z.object({
+        subcontractingRules: z.string().nullable(),
+        languageRequirement: z.string().nullable(),
+        preBidMeetingDetails: PreBidMeetingDetailsSchema.nullable(),
+        amendments: z.array(z.string()).or(z.string()).nullable(),
+      }),
+    },
+  ];
+
+  constructor(
+    private configService: ConfigService,
+    private doclingService: DoclingService,
+  ) {
     const apiKey =
       this.configService.get<string>('GOOGLE_GENERATIVE_AI_API_KEY') ||
       this.configService.get<string>('GOOGLE_AI_API_KEY');
 
     if (!apiKey) {
       this.logger.warn(
-        'Google Generative AI API key not found. Please set GOOGLE_GENERATIVE_AI_API_KEY or GOOGLE_AI_API_KEY environment variable. Tender extraction will not work without it.',
+        'Google Generative AI API key not found. Please set GOOGLE_GENERATIVE_AI_API_KEY or GOOGLE_AI_API_KEY environment variable.',
       );
     }
 
-    // Create Google provider with API key
     const googleProvider = createGoogleGenerativeAI({
       apiKey: apiKey || undefined,
     });
 
-    this.model = googleProvider('gemini-2.5-flash');
+    this.model = googleProvider('gemini-1.5-flash');
   }
 
   /**
-   * Extract tender information from document text using AI
+   * Process uploaded file and convert to text/markdown
+   * @param file - Uploaded file buffer and metadata
+   * @returns Document text/markdown content
+   */
+  async processFile(file: Express.Multer.File): Promise<string> {
+    if (!file) {
+      throw new Error('No file provided');
+    }
+
+    const isPdf = file.mimetype === 'application/pdf' || file.originalname.endsWith('.pdf');
+    const isText = file.mimetype.startsWith('text/') || file.originalname.endsWith('.txt');
+
+    if (isText) {
+      return file.buffer.toString('utf-8');
+    }
+
+    if (isPdf) {
+      try {
+        this.logger.log('Converting PDF to markdown using Docling...');
+        const markdown = await this.doclingService.convertToMdx(
+          file.buffer,
+          file.originalname,
+        );
+        this.logger.log('PDF converted to markdown successfully');
+        return markdown;
+      } catch (error) {
+        this.logger.error('Error converting PDF with Docling', error);
+        throw new Error(
+          `Failed to convert PDF file: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        );
+      }
+    }
+
+    throw new Error(
+      'Unsupported file type. Please upload a PDF or text file.',
+    );
+  }
+
+  /**
+   * Extract tender information from file
+   * @param file - Uploaded file buffer and metadata
+   * @returns Extracted tender data
+   */
+  async extractTenderDataFromFile(file: Express.Multer.File): Promise<TenderData> {
+    const documentText = await this.processFile(file);
+
+    if (!documentText || documentText.trim().length === 0) {
+      throw new Error('File appears to be empty');
+    }
+
+    return this.extractTenderData(documentText);
+  }
+
+  /**
+   * Extract tender information using section-specific extractions
    */
   async extractTenderData(documentText: string): Promise<TenderData> {
     if (!documentText || documentText.trim().length === 0) {
       throw new Error('Document text cannot be empty');
     }
 
-    const prompt = this.buildExtractionPrompt(documentText);
-
     try {
-      this.logger.log('Starting AI extraction for tender document...');
+      // Truncate if document is too long
+      const processedText = documentText.length > this.MAX_DOCUMENT_LENGTH
+        ? documentText.substring(0, this.MAX_DOCUMENT_LENGTH) + '\n\n[Document truncated due to length]'
+        : documentText;
 
-      const { object } = await generateObject({
-        model: this.model,
-        schema: TenderDataSchema,
-        prompt,
-        temperature: 0.1, // Lower temperature for more consistent extraction
-      });
+      this.logger.log(
+        `Starting section-specific AI extraction (${this.extractionSections.length} sections)...`,
+      );
+      this.logger.log(`Document length: ${processedText.length} characters`);
 
-      this.logger.log('Successfully extracted tender data');
-      return object as TenderData;
+      // Sort sections by priority (extract critical data first)
+      const sortedSections = [...this.extractionSections].sort(
+        (a, b) => a.priority - b.priority,
+      );
+
+      // Extract sections sequentially in batches to avoid overwhelming the API
+      const batchSize = 3;
+      const sectionResults: Partial<TenderData>[] = [];
+
+      for (let i = 0; i < sortedSections.length; i += batchSize) {
+        const batch = sortedSections.slice(i, i + batchSize);
+        this.logger.log(
+          `Processing batch ${Math.floor(i / batchSize) + 1}/${Math.ceil(sortedSections.length / batchSize)}`,
+        );
+
+        const batchPromises = batch.map((section) =>
+          this.extractSectionWithRetry(processedText, section, 2),
+        );
+
+        const batchData = await Promise.all(batchPromises);
+        sectionResults.push(...batchData);
+
+        // Small delay between batches to avoid rate limits
+        if (i + batchSize < sortedSections.length) {
+          await this.delay(1000);
+        }
+      }
+
+      const mergedData = this.mergeExtractions(sectionResults);
+
+      // Validate that we got at least some data
+      const extractedFields = Object.keys(mergedData).filter(
+        (key) => mergedData[key as keyof TenderData] != null,
+      );
+
+      this.logger.log(
+        `Successfully extracted ${extractedFields.length}/${Object.keys(TenderDataSchema.shape).length} fields`,
+      );
+
+      if (extractedFields.length === 0) {
+        this.logger.warn('No data was extracted from the document');
+      }
+
+      return mergedData;
     } catch (error) {
-      this.logger.error('Error during AI extraction', error);
+      this.logger.error('Error during section-specific AI extraction', error);
       throw new Error(
         `Failed to extract tender data: ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
     }
   }
 
-  /**
-   * Build the prompt for AI extraction
-   */
-  private buildExtractionPrompt(documentText: string): string {
-    return `You are an expert at extracting structured information from tender documents. Analyze the following tender document text and extract all relevant information according to the 32-field specification.
+  private async extractSectionWithRetry(
+    documentText: string,
+    section: ExtractionSection,
+    maxRetries: number = 2,
+  ): Promise<Partial<TenderData>> {
+    let lastError: Error | null = null;
 
-Extract the following information:
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        if (attempt > 0) {
+          this.logger.log(
+            `Retrying extraction for "${section.name}" (attempt ${attempt + 1}/${maxRetries + 1})`,
+          );
+          await this.delay(2000 * attempt); // Exponential backoff
+        }
 
-**Tender metadata / identification:**
-1. Procuring entity / Issuing organisation name
-2. Tender reference number / Tender ID / Tender code
-3. Tender title / name
-4. Date of issue / publication date
-5. Deadline for submission / Closing date & time
-6. Tender opening date & time (if specified)
-7. Submission address / method / instructions (physical address, e-submission portal, email, etc.)
-8. Contact / Clarification details (contact person, email/phone, address)
+        return await this.extractSection(documentText, section);
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error('Unknown error');
+        this.logger.warn(
+          `Attempt ${attempt + 1} failed for "${section.name}": ${lastError.message}`,
+        );
+      }
+    }
 
-**Scope / Requirements:**
-9. Scope of Work (SOW) / Description of Goods / Services / Works required
-10. Technical specifications / Requirements / Performance criteria / Quality standards
-11. Location(s) of work / Delivery location / Site address (if relevant)
-12. Timeframe / Delivery schedule / Contract duration / Deadlines / Milestones
-13. Estimated budget / Estimated cost / Currency
-14. Bill of Quantities (BoQ) or pricing schedule (if applicable) — itemized list of goods/works/services
+    this.logger.error(
+      `All retry attempts failed for section "${section.name}"`,
+      lastError,
+    );
+    return this.createEmptySectionResult(section);
+  }
 
-**Eligibility, Compliance & Bidder Requirements:**
-15. Eligibility criteria / Pre-qualification criteria
-16. Required bidder documentation (e.g. registration certificate, licenses, financial statements, compliance forms, guaranties, etc.)
-17. Bid security / Bid bond / Guarantee requirements (amount, validity period, form)
-18. Bid validity period (how long the bid must remain valid)
-19. Currency of bid / Payment terms / Pricing terms
-20. Any required submittals / templates / annexes / forms (e.g. bid form, annex questionnaire, confidentiality statement)
-21. Legal / Contract conditions / Terms & Conditions / General Conditions of Contract (GCC) / Legal clauses
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
 
-**Award & Evaluation Criteria:**
-22. Evaluation criteria / Method of evaluation / Weighting of criteria (price, quality, technical, delivery time, etc.)
-23. Submission requirements (what must be submitted, number of copies, format, language, etc.)
-24. Lotting / Multiple lots / Option to bid for parts / Division of contract (if applicable)
+  private createEmptySectionResult(
+    section: ExtractionSection,
+  ): Partial<TenderData> {
+    const emptyResult: Partial<TenderData> = {};
+    for (const field of section.fields) {
+      emptyResult[field as keyof TenderData] = null as any;
+    }
+    return emptyResult;
+  }
 
-**Post-Award / Contractual Info (if included in tender):**
-25. Contract type (lump-sum, unit price, schedule of rates, etc.)
-26. Payment terms & schedule / Payment milestones / Invoicing details (if indicated)
-27. Performance bonds / Insurances / Guarantees required (if any)
-28. Subcontracting rules / Use of subcontractors (if allowed) / Subcontractor details requirements
+  private async extractSection(
+    documentText: string,
+    section: ExtractionSection,
+  ): Promise<Partial<TenderData>> {
+    const prompt = this.buildSectionPrompt(documentText, section);
 
-**Administrative / Procedural Info:**
-29. Language requirement for bid submission
-30. Pre-bid meeting details (date/time/venue) or site visit instructions (if any)
-31. Amendments / Addenda / Clarifications (if any) and their dates/contents
-32. Tender submission lot number or lot details (if multi-lot tender)
+    this.logger.log(`Extracting: ${section.name}`);
 
-**Instructions:**
-- Extract only information that is explicitly stated or clearly implied in the document
-- If a field is not found, leave it as null/undefined
-- For dates, extract as ISO date strings (YYYY-MM-DD) or preserve the original format
-- Structure data when possible:
-  * Contact details: Extract as object with name, email, phone, address fields if available, otherwise as string
-  * Technical specifications: Extract as array of strings (one per bullet point/specification)
-  * Timeframe: Extract as object with start, end (dates), and durationText if available
-  * Estimated budget: Extract as object with amount (number), currency, and raw (original text) if available
-  * Bill of Quantities: Extract as array of objects with item, description, quantity, unit, rate, total
-  * Eligibility criteria, required documentation, submittals, evaluation criteria, submission requirements, amendments: Extract as arrays of strings when multiple items exist
-  * Bid security: Extract as object with amount, currency, validity, and raw if available
-  * Lotting: Extract as array of objects with lotNumber, title, description for multi-lot tenders
-  * Payment terms, performance bonds: Extract as arrays of strings when multiple items exist
-  * Pre-bid meeting: Extract as object with date, location, attendanceRequired, and raw if available
-- If structured extraction is not possible, fall back to string format
-- Be thorough but accurate - do not make assumptions beyond what the document states
+    const { object } = await generateObject({
+      model: this.model,
+      schema: section.schema,
+      prompt,
+      temperature: 0.1,
+      maxRetries: 2,
+    });
 
-**Document Text:**
+    // Log what was extracted
+    const extractedFields = Object.entries(object).filter(
+      ([_, value]) => value != null,
+    );
+    this.logger.log(
+      `Extracted ${extractedFields.length}/${section.fields.length} fields from "${section.name}"`,
+    );
+
+    return object as Partial<TenderData>;
+  }
+
+  private buildSectionPrompt(
+    documentText: string,
+    section: ExtractionSection,
+  ): string {
+    return `You are an AI specialized in extracting structured information from tender/procurement documents.
+
+**YOUR TASK:**
+Extract ONLY these specific fields from the document: ${section.fields.join(', ')}
+
+**SECTION: ${section.name}**
+${section.description}
+
+**CRITICAL RULES:**
+1. Read the ENTIRE document carefully
+2. Extract ONLY the ${section.fields.length} fields listed above
+3. If a field is not found in the document, return it as null (not undefined, not empty string)
+4. Return ALL ${section.fields.length} fields, even if null
+5. Follow the exact schema structure for complex fields:
+   - Arrays: Return as array of strings (e.g., ["item1", "item2"])
+   - Objects: Return with proper structure (e.g., {name: "...", email: "..."})
+   - Dates: Use ISO format (YYYY-MM-DD) or preserve original format
+   - Numbers: Return as actual numbers, not strings
+
+**EXAMPLES OF PROPER EXTRACTION:**
+- If lotting info is "Single lot": Return {lotting: [{lotNumber: "1", title: "Single lot"}]}
+- If lotting info is missing: Return {lotting: null}
+- If multiple specifications: Return as array ["spec1", "spec2", "spec3"]
+- If single specification: Return as array ["spec1"] OR as string "spec1" (both are valid)
+
+**DOCUMENT TEXT:**
 ${documentText}
 
-Now extract all the information and return it in the structured format.`;
+**NOW EXTRACT:**
+Extract the ${section.fields.length} fields (${section.fields.join(', ')}) and return in valid JSON format matching the schema. Include ALL fields, even if null.`;
+  }
+
+  private mergeExtractions(
+    extractions: Partial<TenderData>[],
+  ): TenderData {
+    const merged: any = {};
+    const allFields = Object.keys(TenderDataSchema.shape);
+
+    // Initialize all fields as null
+    for (const field of allFields) {
+      merged[field] = null;
+    }
+
+    // Merge extracted data
+    for (const extraction of extractions) {
+      for (const [key, value] of Object.entries(extraction)) {
+        // Only override null values
+        if (merged[key] === null && value !== null && value !== undefined) {
+          merged[key] = value;
+        }
+      }
+    }
+
+    return merged as TenderData;
   }
 }
-
