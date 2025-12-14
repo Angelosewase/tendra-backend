@@ -487,6 +487,66 @@ export class StorageService {
   }
 
   /**
+   * Generate a presigned URL for deleting an object
+   */
+  async getPresignedDeleteUrl(
+    key: string,
+    expiresIn: number = 3600,
+  ): Promise<string> {
+    try {
+      const command = new DeleteObjectCommand({
+        Bucket: this.bucketName,
+        Key: key,
+      });
+
+      const url = await getSignedUrl(this.s3Client, command, { expiresIn });
+      this.logger.log(
+        `Generated presigned delete URL for ${key}, expires in ${expiresIn}s`,
+      );
+
+      return url;
+    } catch (error) {
+      this.logger.error(
+        `Failed to generate presigned delete URL for ${key}`,
+        error.stack,
+      );
+      throw new BadRequestException(
+        `Presigned delete URL generation failed: ${error.message}`,
+      );
+    }
+  }
+
+  /**
+   * Generate a presigned URL for HEAD operation (checking metadata/existence)
+   */
+  async getPresignedHeadUrl(
+    key: string,
+    expiresIn: number = 3600,
+  ): Promise<string> {
+    try {
+      const command = new HeadObjectCommand({
+        Bucket: this.bucketName,
+        Key: key,
+      });
+
+      const url = await getSignedUrl(this.s3Client, command, { expiresIn });
+      this.logger.log(
+        `Generated presigned head URL for ${key}, expires in ${expiresIn}s`,
+      );
+
+      return url;
+    } catch (error) {
+      this.logger.error(
+        `Failed to generate presigned head URL for ${key}`,
+        error.stack,
+      );
+      throw new BadRequestException(
+        `Presigned head URL generation failed: ${error.message}`,
+      );
+    }
+  }
+
+  /**
    * Get public URL for a file
    */
   getPublicUrl(key: string): string {

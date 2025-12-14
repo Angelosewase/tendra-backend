@@ -11,6 +11,7 @@ import { StorageModule } from './storage/storage.module';
 import { LoggingMiddleware } from './common/middleware/logging.middleware';
 import { TenderExtractionModule } from './tender-extraction/tender-extraction.module';
 import { DoclingModule } from './docling/docling.module';
+import { FilesModule } from './files/files.module';
 
 @Module({
   imports: [
@@ -47,6 +48,7 @@ import { DoclingModule } from './docling/docling.module';
     StorageModule,
     TenderExtractionModule,
     DoclingModule,
+    FilesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
