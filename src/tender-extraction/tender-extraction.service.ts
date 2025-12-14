@@ -1,10 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { generateObject } from 'ai';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { createOpenAI } from '@ai-sdk/openai';
+// import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { z } from 'zod';
 import { TenderData } from './interfaces/tender-data.interface';
 import { DoclingService } from '../docling/docling.service';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
+
+type AIProvider = 'openai' | 'google';
 
 const ContactDetailsSchema = z
   .object({
@@ -185,7 +189,10 @@ export class TenderExtractionService {
       fields: ['eligibilityCriteria', 'requiredBidderDocumentation'],
       schema: z.object({
         eligibilityCriteria: z.array(z.string()).or(z.string()).nullable(),
-        requiredBidderDocumentation: z.array(z.string()).or(z.string()).nullable(),
+        requiredBidderDocumentation: z
+          .array(z.string())
+          .or(z.string())
+          .nullable(),
       }),
     },
     {
@@ -265,13 +272,41 @@ export class TenderExtractionService {
     private configService: ConfigService,
     private doclingService: DoclingService,
   ) {
-    const apiKey =
-      this.configService.get<string>('GOOGLE_GENERATIVE_AI_API_KEY') ||
-      this.configService.get<string>('GOOGLE_AI_API_KEY');
+    const provider =
+      this.configService.get<AIProvider>('AI_PROVIDER') || 'openai';
+
+    if (provider === 'openai') {
+      this.model = this.initOpenAI();
+    } else {
+      this.model = this.initGoogle();
+    }
+  }
+
+  private initOpenAI() {
+    const apiKey = this.configService.get<string>('OPENAI_API_KEY');
+    const baseURL = 'https://models.github.ai/inference';
+    const modelName = 'openai/gpt-4o';
 
     if (!apiKey) {
       this.logger.warn(
-        'Google Generative AI API key not found. Please set GOOGLE_GENERATIVE_AI_API_KEY or GOOGLE_AI_API_KEY environment variable.',
+        'OpenAI API key not found. Please set api key in the .env file.',
+      );
+    }
+
+    const openaiProvider = createOpenAI({
+      apiKey: apiKey || undefined,
+      baseURL: baseURL || undefined,
+    });
+
+    return openaiProvider(modelName);
+  }
+
+  private initGoogle() {
+    const apiKey = this.configService.get<string>('GOOGLE_AI_API_KEY');
+
+    if (!apiKey) {
+      this.logger.warn(
+        'Google Generative AI API key not found. Please set api key in the .env file.',
       );
     }
 
@@ -279,7 +314,58 @@ export class TenderExtractionService {
       apiKey: apiKey || undefined,
     });
 
-    this.model = googleProvider('gemini-2.0-flash');
+    return googleProvider('gemini-2.5-flash');
+  }
+
+  /**
+   * Test OpenAI connection with a simple API call
+   * @returns Test result with success status and details
+   */
+  async testOpenAIConnection() {
+    const provider = this.configService.get<AIProvider>('AI_PROVIDER') || 'openai';
+
+    if (provider !== 'openai') {
+      return {
+        success: false,
+        message: `Current AI provider is "${provider}", not OpenAI. Set AI_PROVIDER=openai to test OpenAI.`,
+      };
+    }
+
+    const apiKey = this.configService.get<string>('OPENAI_API_KEY');
+    const baseURL = 'https://models.github.ai/inference';
+    const modelName = 'openai/gpt-4o';
+
+    if (!apiKey) {
+      return {
+        success: false,
+        message: 'OpenAI API key not found. Please set OPENAI_API_KEY in the .env file.',
+      };
+    }
+
+    try {
+      const openaiProvider = createOpenAI({ apiKey, baseURL });
+      const testModel = openaiProvider(modelName);
+
+      const testSchema = z.object({
+        test: z.string(),
+        timestamp: z.string(),
+      });
+
+      const { object } = await generateObject({
+        model: testModel,
+        schema: testSchema,
+        prompt: 'Respond with a simple test message and the current timestamp.',
+        temperature: 0.1,
+        maxRetries: 1,
+      });
+
+      return object; // Directly return the API response (the object)
+    } catch (error) {
+      this.logger.error('OpenAI connection test failed', error);
+      throw new Error(
+        error instanceof Error ? error.message : 'Failed to test OpenAI connection'
+      );
+    }
   }
 
   /**
@@ -292,8 +378,10 @@ export class TenderExtractionService {
       throw new Error('No file provided');
     }
 
-    const isPdf = file.mimetype === 'application/pdf' || file.originalname.endsWith('.pdf');
-    const isText = file.mimetype.startsWith('text/') || file.originalname.endsWith('.txt');
+    const isPdf =
+      file.mimetype === 'application/pdf' || file.originalname.endsWith('.pdf');
+    const isText =
+      file.mimetype.startsWith('text/') || file.originalname.endsWith('.txt');
 
     if (isText) {
       return file.buffer.toString('utf-8');
@@ -316,9 +404,7 @@ export class TenderExtractionService {
       }
     }
 
-    throw new Error(
-      'Unsupported file type. Please upload a PDF or text file.',
-    );
+    throw new Error('Unsupported file type. Please upload a PDF or text file.');
   }
 
   /**
@@ -326,7 +412,9 @@ export class TenderExtractionService {
    * @param file - Uploaded file buffer and metadata
    * @returns Extracted tender data
    */
-  async extractTenderDataFromFile(file: Express.Multer.File): Promise<TenderData> {
+  async extractTenderDataFromFile(
+    file: Express.Multer.File,
+  ): Promise<TenderData> {
     const documentText = await this.processFile(file);
 
     if (!documentText || documentText.trim().length === 0) {
@@ -346,9 +434,11 @@ export class TenderExtractionService {
 
     try {
       // Truncate if document is too long
-      const processedText = documentText.length > this.MAX_DOCUMENT_LENGTH
-        ? documentText.substring(0, this.MAX_DOCUMENT_LENGTH) + '\n\n[Document truncated due to length]'
-        : documentText;
+      const processedText =
+        documentText.length > this.MAX_DOCUMENT_LENGTH
+          ? documentText.substring(0, this.MAX_DOCUMENT_LENGTH) +
+            '\n\n[Document truncated due to length]'
+          : documentText;
 
       this.logger.log(
         `Starting section-specific AI extraction (${this.extractionSections.length} sections)...`,
@@ -516,9 +606,7 @@ ${documentText}
 Extract the ${section.fields.length} fields (${section.fields.join(', ')}) and return in valid JSON format matching the schema. Include ALL fields, even if null.`;
   }
 
-  private mergeExtractions(
-    extractions: Partial<TenderData>[],
-  ): TenderData {
+  private mergeExtractions(extractions: Partial<TenderData>[]): TenderData {
     const merged: any = {};
     const allFields = Object.keys(TenderDataSchema.shape);
 

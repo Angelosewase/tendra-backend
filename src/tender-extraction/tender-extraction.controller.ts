@@ -313,5 +313,47 @@ export class TenderExtractionController {
       );
     }
   }
+
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Post('test-openai')
+  @ApiOperation({
+    summary: 'Test OpenAI connection',
+    description:
+      'Tests the OpenAI API connection with a simple request. Returns success status and response details.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'OpenAI connection test result',
+    schema: {
+      type: 'object',
+      properties: {
+        success: { type: 'boolean', example: true },
+        message: { type: 'string', example: 'OpenAI connection test successful' },
+        details: {
+          type: 'object',
+          properties: {
+            model: { type: 'string', example: 'gpt-4o' },
+            responseTime: { type: 'number', example: 1234 },
+            response: { type: 'object' },
+          },
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized - invalid or missing JWT token',
+  })
+  async testOpenAI() {
+    try {
+      return await this.tenderExtractionService.testOpenAIConnection();
+    } catch (error) {
+      this.logger.error('Error testing OpenAI connection', error);
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'Failed to test OpenAI connection',
+      );
+    }
+  }
 }
 
