@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { generateObject, generateText } from 'ai';
 import { z } from 'zod';
 import { TenderData } from './interfaces/tender-data.interface';
-import { DoclingService } from '../docling/docling.service';
+// import { DoclingService } from '../docling/docling.service';
 import { createOpenRouter, openrouter } from '@openrouter/ai-sdk-provider';
 
 const ContactDetailsSchema = z
@@ -266,7 +266,7 @@ export class TenderExtractionService {
 
   constructor(
     private configService: ConfigService,
-    private doclingService: DoclingService,
+    // private doclingService: DoclingService,
   ) {
     this.model = this.initModel();
   }
@@ -293,20 +293,28 @@ export class TenderExtractionService {
     }
 
     if (isPdf) {
-      try {
-        this.logger.log('Converting PDF to markdown using Docling...');
-        const markdown = await this.doclingService.convertToMdx(
-          file.buffer,
-          file.originalname,
-        );
-        this.logger.log('PDF converted to markdown successfully');
-        return markdown;
-      } catch (error) {
-        this.logger.error('Error converting PDF with Docling', error);
-        throw new Error(
-          `Failed to convert PDF file: ${error instanceof Error ? error.message : 'Unknown error'}`,
-        );
-      }
+      // Convert PDF to base64 data URL to pass directly to the model
+      this.logger.log('Converting PDF to base64 data URL...');
+      const base64Data = file.buffer.toString('base64');
+      const fileDataUrl = `data:application/pdf;base64,${base64Data}`;
+      this.logger.log('PDF converted to base64 data URL successfully');
+      return fileDataUrl;
+
+      // Commented out Docling conversion:
+      // try {
+      //   this.logger.log('Converting PDF to markdown using Docling...');
+      //   const markdown = await this.doclingService.convertToMdx(
+      //     file.buffer,
+      //     file.originalname,
+      //   );
+      //   this.logger.log('PDF converted to markdown successfully');
+      //   return markdown;
+      // } catch (error) {
+      //   this.logger.error('Error converting PDF with Docling', error);
+      //   throw new Error(
+      //     `Failed to convert PDF file: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      //   );
+      // }
     }
 
     throw new Error('Unsupported file type. Please upload a PDF or text file.');
@@ -323,23 +331,30 @@ export class TenderExtractionService {
     return this.extractTenderData(documentText);
   }
 
-  async extractTenderData(documentText: string): Promise<TenderData> {
-    if (!documentText || documentText.trim().length === 0) {
-      throw new Error('Document text cannot be empty');
+  async extractTenderData(documentContent: string): Promise<TenderData> {
+    if (!documentContent || documentContent.trim().length === 0) {
+      throw new Error('Document content cannot be empty');
     }
 
     try {
-      // Truncate if document is too long
-      const processedText =
-        documentText.length > this.MAX_DOCUMENT_LENGTH
-          ? documentText.substring(0, this.MAX_DOCUMENT_LENGTH) +
+      const isFile = this.isDataUrl(documentContent);
+
+      // Truncate only if it's text content (not a data URL for PDF)
+      const processedContent = isFile
+        ? documentContent
+        : documentContent.length > this.MAX_DOCUMENT_LENGTH
+          ? documentContent.substring(0, this.MAX_DOCUMENT_LENGTH) +
             '\n\n[Document truncated due to length]'
-          : documentText;
+          : documentContent;
 
       this.logger.log(
         `Starting section-specific AI extraction (${this.extractionSections.length} sections)...`,
       );
-      this.logger.log(`Document length: ${processedText.length} characters`);
+      this.logger.log(
+        isFile
+          ? 'Processing PDF file directly'
+          : `Document length: ${processedContent.length} characters`,
+      );
       const sortedSections = [...this.extractionSections].sort(
         (a, b) => a.priority - b.priority,
       );
@@ -353,7 +368,7 @@ export class TenderExtractionService {
         );
 
         const sectionData = await this.extractSectionSafe(
-          processedText,
+          processedContent,
           section,
         );
         sectionResults.push(sectionData);
@@ -414,21 +429,59 @@ export class TenderExtractionService {
     return emptyResult;
   }
 
+  private isDataUrl(content: string): boolean {
+    return content.startsWith('data:');
+  }
+
   private async extractSection(
-    documentText: string,
+    documentContent: string,
     section: ExtractionSection,
   ): Promise<Partial<TenderData>> {
-    const prompt = this.buildSectionPrompt(documentText, section);
-
     this.logger.log(`Extracting: ${section.name}`);
 
-    const { object } = await generateObject({
-      model: this.model,
-      schema: section.schema,
-      prompt,
-      temperature: 0.1,
-      maxRetries: 0,
-    });
+    const isFile = this.isDataUrl(documentContent);
+
+    const promptText = this.buildSectionPromptText(section);
+
+    let result;
+
+    if (isFile) {
+      // Use messages format with file content for PDFs
+      result = await generateObject({
+        model: this.model,
+        schema: section.schema,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: promptText,
+              },
+              {
+                type: 'file',
+                data: documentContent,
+                mediaType: 'application/pdf',
+              },
+            ],
+          },
+        ],
+        temperature: 0.1,
+        maxRetries: 0,
+      });
+    } else {
+      // Use prompt format for text content
+      const prompt = this.buildSectionPrompt(documentContent, section);
+      result = await generateObject({
+        model: this.model,
+        schema: section.schema,
+        prompt,
+        temperature: 0.1,
+        maxRetries: 0,
+      });
+    }
+
+    const { object } = result;
 
     const extractedFields = Object.entries(object).filter(
       ([_, value]) => value != null,
@@ -438,6 +491,36 @@ export class TenderExtractionService {
     );
 
     return object as Partial<TenderData>;
+  }
+
+  private buildSectionPromptText(section: ExtractionSection): string {
+    return `You are an AI specialized in extracting structured information from tender/procurement documents.
+
+**YOUR TASK:**
+Extract ONLY these specific fields from the attached PDF document: ${section.fields.join(', ')}
+
+**SECTION: ${section.name}**
+${section.description}
+
+**CRITICAL RULES:**
+1. Read the ENTIRE document carefully
+2. Extract ONLY the ${section.fields.length} fields listed above
+3. If a field is not found in the document, return it as null (not undefined, not empty string)
+4. Return ALL ${section.fields.length} fields, even if null
+5. Follow the exact schema structure for complex fields:
+   - Arrays: Return as array of strings (e.g., ["item1", "item2"])
+   - Objects: Return with proper structure (e.g., {name: "...", email: "..."})
+   - Dates: Use ISO format (YYYY-MM-DD) or preserve original format
+   - Numbers: Return as actual numbers, not strings
+
+**EXAMPLES OF PROPER EXTRACTION:**
+- If lotting info is "Single lot": Return {lotting: [{lotNumber: "1", title: "Single lot"}]}
+- If lotting info is missing: Return {lotting: null}
+- If multiple specifications: Return as array ["spec1", "spec2", "spec3"]
+- If single specification: Return as array ["spec1"] OR as string "spec1" (both are valid)
+
+**NOW EXTRACT:**
+Extract the ${section.fields.length} fields (${section.fields.join(', ')}) and return in valid JSON format matching the schema. Include ALL fields, even if null.`;
   }
 
   private buildSectionPrompt(
