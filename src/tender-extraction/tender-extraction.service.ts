@@ -1,14 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { generateObject } from 'ai';
-import { createOpenAI } from '@ai-sdk/openai';
-// import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { generateObject, generateText } from 'ai';
 import { z } from 'zod';
 import { TenderData } from './interfaces/tender-data.interface';
 import { DoclingService } from '../docling/docling.service';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
-
-type AIProvider = 'openai' | 'google';
+import { createOpenRouter, openrouter } from '@openrouter/ai-sdk-provider';
 
 const ContactDetailsSchema = z
   .object({
@@ -272,107 +268,16 @@ export class TenderExtractionService {
     private configService: ConfigService,
     private doclingService: DoclingService,
   ) {
-    const provider =
-      this.configService.get<AIProvider>('AI_PROVIDER') || 'openai';
-
-    if (provider === 'openai') {
-      this.model = this.initOpenAI();
-    } else {
-      this.model = this.initGoogle();
-    }
+    this.model = this.initModel();
   }
 
-  private initOpenAI() {
-    const apiKey = this.configService.get<string>('OPENAI_API_KEY');
-    const baseURL = 'https://models.github.ai/inference';
-    const modelName = 'openai/gpt-4o';
-
-    if (!apiKey) {
-      this.logger.warn(
-        'OpenAI API key not found. Please set api key in the .env file.',
-      );
-    }
-
-    const openaiProvider = createOpenAI({
-      apiKey: apiKey || undefined,
-      baseURL: baseURL || undefined,
+  private initModel(): any {
+    const openRouterApi = createOpenRouter({
+      apiKey: this.configService.get<string>('OPEN_ROUTER_API_KEY'),
     });
-
-    return openaiProvider(modelName);
+    return openRouterApi.chat('mistralai/devstral-2512:free');
   }
 
-  private initGoogle() {
-    const apiKey = this.configService.get<string>('GOOGLE_AI_API_KEY');
-
-    if (!apiKey) {
-      this.logger.warn(
-        'Google Generative AI API key not found. Please set api key in the .env file.',
-      );
-    }
-
-    const googleProvider = createGoogleGenerativeAI({
-      apiKey: apiKey || undefined,
-    });
-
-    return googleProvider('gemini-2.5-flash');
-  }
-
-  /**
-   * Test OpenAI connection with a simple API call
-   * @returns Test result with success status and details
-   */
-  async testOpenAIConnection() {
-    const provider = this.configService.get<AIProvider>('AI_PROVIDER') || 'openai';
-
-    if (provider !== 'openai') {
-      return {
-        success: false,
-        message: `Current AI provider is "${provider}", not OpenAI. Set AI_PROVIDER=openai to test OpenAI.`,
-      };
-    }
-
-    const apiKey = this.configService.get<string>('OPENAI_API_KEY');
-    const baseURL = 'https://models.github.ai/inference';
-    const modelName = 'openai/gpt-4o';
-
-    if (!apiKey) {
-      return {
-        success: false,
-        message: 'OpenAI API key not found. Please set OPENAI_API_KEY in the .env file.',
-      };
-    }
-
-    try {
-      const openaiProvider = createOpenAI({ apiKey, baseURL });
-      const testModel = openaiProvider(modelName);
-
-      const testSchema = z.object({
-        test: z.string(),
-        timestamp: z.string(),
-      });
-
-      const { object } = await generateObject({
-        model: testModel,
-        schema: testSchema,
-        prompt: 'Respond with a simple test message and the current timestamp.',
-        temperature: 0.1,
-        maxRetries: 1,
-      });
-
-      return object; // Directly return the API response (the object)
-    } catch (error) {
-      this.logger.error('OpenAI connection test failed', error);
-      throw new Error(
-        error instanceof Error ? error.message : 'Failed to test OpenAI connection'
-      );
-    }
-  }
-
-  /**
-   * Process uploaded file and convert to text/markdown
-   * @param file - Uploaded file buffer and metadata
-   * @returns Document text/markdown content
-   */
   async processFile(file: Express.Multer.File): Promise<string> {
     if (!file) {
       throw new Error('No file provided');
@@ -406,12 +311,6 @@ export class TenderExtractionService {
 
     throw new Error('Unsupported file type. Please upload a PDF or text file.');
   }
-
-  /**
-   * Extract tender information from file
-   * @param file - Uploaded file buffer and metadata
-   * @returns Extracted tender data
-   */
   async extractTenderDataFromFile(
     file: Express.Multer.File,
   ): Promise<TenderData> {
@@ -424,9 +323,6 @@ export class TenderExtractionService {
     return this.extractTenderData(documentText);
   }
 
-  /**
-   * Extract tender information using section-specific extractions
-   */
   async extractTenderData(documentText: string): Promise<TenderData> {
     if (!documentText || documentText.trim().length === 0) {
       throw new Error('Document text cannot be empty');
@@ -444,38 +340,31 @@ export class TenderExtractionService {
         `Starting section-specific AI extraction (${this.extractionSections.length} sections)...`,
       );
       this.logger.log(`Document length: ${processedText.length} characters`);
-
-      // Sort sections by priority (extract critical data first)
       const sortedSections = [...this.extractionSections].sort(
         (a, b) => a.priority - b.priority,
       );
 
-      // Extract sections sequentially in batches to avoid overwhelming the API
-      const batchSize = 3;
       const sectionResults: Partial<TenderData>[] = [];
 
-      for (let i = 0; i < sortedSections.length; i += batchSize) {
-        const batch = sortedSections.slice(i, i + batchSize);
+      for (let i = 0; i < sortedSections.length; i++) {
+        const section = sortedSections[i];
         this.logger.log(
-          `Processing batch ${Math.floor(i / batchSize) + 1}/${Math.ceil(sortedSections.length / batchSize)}`,
+          `Processing section ${i + 1}/${sortedSections.length}: ${section.name}`,
         );
 
-        const batchPromises = batch.map((section) =>
-          this.extractSectionWithRetry(processedText, section, 2),
+        const sectionData = await this.extractSectionSafe(
+          processedText,
+          section,
         );
+        sectionResults.push(sectionData);
 
-        const batchData = await Promise.all(batchPromises);
-        sectionResults.push(...batchData);
-
-        // Small delay between batches to avoid rate limits
-        if (i + batchSize < sortedSections.length) {
-          await this.delay(1000);
+        if (i < sortedSections.length - 1) {
+          await this.delay(2000);
         }
       }
 
       const mergedData = this.mergeExtractions(sectionResults);
 
-      // Validate that we got at least some data
       const extractedFields = Object.keys(mergedData).filter(
         (key) => mergedData[key as keyof TenderData] != null,
       );
@@ -497,36 +386,18 @@ export class TenderExtractionService {
     }
   }
 
-  private async extractSectionWithRetry(
+  private async extractSectionSafe(
     documentText: string,
     section: ExtractionSection,
-    maxRetries: number = 2,
   ): Promise<Partial<TenderData>> {
-    let lastError: Error | null = null;
-
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      try {
-        if (attempt > 0) {
-          this.logger.log(
-            `Retrying extraction for "${section.name}" (attempt ${attempt + 1}/${maxRetries + 1})`,
-          );
-          await this.delay(2000 * attempt); // Exponential backoff
-        }
-
-        return await this.extractSection(documentText, section);
-      } catch (error) {
-        lastError = error instanceof Error ? error : new Error('Unknown error');
-        this.logger.warn(
-          `Attempt ${attempt + 1} failed for "${section.name}": ${lastError.message}`,
-        );
-      }
+    try {
+      return await this.extractSection(documentText, section);
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to extract "${section.name}": ${errorMessage}`);
+      return this.createEmptySectionResult(section);
     }
-
-    this.logger.error(
-      `All retry attempts failed for section "${section.name}"`,
-      lastError,
-    );
-    return this.createEmptySectionResult(section);
   }
 
   private delay(ms: number): Promise<void> {
@@ -556,10 +427,9 @@ export class TenderExtractionService {
       schema: section.schema,
       prompt,
       temperature: 0.1,
-      maxRetries: 2,
+      maxRetries: 0,
     });
 
-    // Log what was extracted
     const extractedFields = Object.entries(object).filter(
       ([_, value]) => value != null,
     );
@@ -610,15 +480,12 @@ Extract the ${section.fields.length} fields (${section.fields.join(', ')}) and r
     const merged: any = {};
     const allFields = Object.keys(TenderDataSchema.shape);
 
-    // Initialize all fields as null
     for (const field of allFields) {
       merged[field] = null;
     }
 
-    // Merge extracted data
     for (const extraction of extractions) {
       for (const [key, value] of Object.entries(extraction)) {
-        // Only override null values
         if (merged[key] === null && value !== null && value !== undefined) {
           merged[key] = value;
         }
@@ -626,5 +493,14 @@ Extract the ${section.fields.length} fields (${section.fields.join(', ')}) and r
     }
 
     return merged as TenderData;
+  }
+
+  async testLLMconnection(): Promise<string> {
+    const { text } = await generateText({
+      model: this.model,
+      prompt: 'What is OpenRouter?',
+    });
+
+    return text;
   }
 }

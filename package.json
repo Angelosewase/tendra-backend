@@ -34,6 +34,7 @@
     "@nestjs/passport": "^11.0.5",
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/swagger": "^11.2.0",
+    "@openrouter/ai-sdk-provider": "^1.5.4",
     "@types/multer": "^2.0.0",
     "ai": "^5.0.106",
     "bcryptjs": "^3.0.2",

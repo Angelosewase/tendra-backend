@@ -26,16 +26,16 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 
 /**
  * Controller for tender document extraction using AI
- * 
+ *
  * This controller provides endpoints to extract structured information from tender documents
  * using Google Gemini AI. All endpoints require JWT authentication.
- * 
+ *
  * Features:
  * - Extract from plain text
  * - Extract from PDF or text files
  * - Extracts all 32 fields as specified in the tender document specification
  * - Returns structured data with proper types (arrays, objects, dates, etc.)
- * 
+ *
  * @requires JWT Authentication - All endpoints require a valid JWT token in the Authorization header
  */
 @ApiTags('tender-extraction')
@@ -157,13 +157,14 @@ export class TenderExtractionController {
         data,
         metadata: {
           extractionDate: new Date().toISOString(),
-          model: 'gemini-1.5-pro',
         },
       };
     } catch (error) {
       this.logger.error('Error extracting from text', error);
       throw new BadRequestException(
-        error instanceof Error ? error.message : 'Failed to extract tender data',
+        error instanceof Error
+          ? error.message
+          : 'Failed to extract tender data',
       );
     }
   }
@@ -174,7 +175,7 @@ export class TenderExtractionController {
   @ApiOperation({
     summary: 'Extract tender information from uploaded file',
     description:
-      'Upload a PDF or text file and extract structured tender data using AI (Google Gemini). Requires authentication. PDF files are converted to markdown using Docling before extraction. Supports PDF and plain text files. Extracts all 32 fields including metadata, scope, requirements, eligibility criteria, evaluation criteria, and contractual information.',
+      'Upload a PDF or text file and extract structured tender data using AI. Requires authentication. PDF files are converted to markdown using Docling before extraction. Supports PDF and plain text files. Extracts all 32 fields including metadata, scope, requirements, eligibility criteria, evaluation criteria, and contractual information.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -292,9 +293,8 @@ export class TenderExtractionController {
     }
 
     try {
-      const data = await this.tenderExtractionService.extractTenderDataFromFile(
-        file,
-      );
+      const data =
+        await this.tenderExtractionService.extractTenderDataFromFile(file);
 
       return {
         data,
@@ -309,27 +309,32 @@ export class TenderExtractionController {
         throw error;
       }
       throw new BadRequestException(
-        error instanceof Error ? error.message : 'Failed to extract tender data',
+        error instanceof Error
+          ? error.message
+          : 'Failed to extract tender data',
       );
     }
   }
 
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @Post('test-openai')
+  @Post('test-llm')
   @ApiOperation({
-    summary: 'Test OpenAI connection',
+    summary: 'Test LLM connection',
     description:
-      'Tests the OpenAI API connection with a simple request. Returns success status and response details.',
+      'Tests the LLM API connection with a simple request. Returns success status and response details.',
   })
   @ApiResponse({
     status: 200,
-    description: 'OpenAI connection test result',
+    description: 'LLM connection test result',
     schema: {
       type: 'object',
       properties: {
         success: { type: 'boolean', example: true },
-        message: { type: 'string', example: 'OpenAI connection test successful' },
+        message: {
+          type: 'string',
+          example: 'LLM connection test successful',
+        },
         details: {
           type: 'object',
           properties: {
@@ -345,15 +350,16 @@ export class TenderExtractionController {
     status: 401,
     description: 'Unauthorized - invalid or missing JWT token',
   })
-  async testOpenAI() {
+  async testLLM() {
     try {
-      return await this.tenderExtractionService.testOpenAIConnection();
+      return await this.tenderExtractionService.testLLMconnection();
     } catch (error) {
-      this.logger.error('Error testing OpenAI connection', error);
+      this.logger.error('Error testing  connection', error);
       throw new BadRequestException(
-        error instanceof Error ? error.message : 'Failed to test OpenAI connection',
+        error instanceof Error
+          ? error.message
+          : 'Failed to test LLM connection',
       );
     }
   }
 }
-

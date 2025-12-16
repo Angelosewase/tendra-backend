@@ -22,7 +22,13 @@ interface ConvertDocumentResponse {
     html_content?: string;
     text_content?: string;
   };
-  status: 'pending' | 'started' | 'failure' | 'success' | 'partial_success' | 'skipped';
+  status:
+    | 'pending'
+    | 'started'
+    | 'failure'
+    | 'success'
+    | 'partial_success'
+    | 'skipped';
   errors: Array<{
     component_type: string;
     module_name: string;
@@ -36,12 +42,14 @@ export class DoclingService {
   private readonly logger = new Logger(DoclingService.name);
   private readonly apiUrl: string;
   private readonly apiKey: string;
-  private readonly pollIntervalMs = 3000;
+  private readonly pollIntervalMs = 5000;
   private readonly maxPollAttempts = 300;
   private readonly maxRetries = 3;
 
   constructor(private configService: ConfigService) {
-    this.apiUrl = this.configService.get<string>('DOCLING_API_URL') || 'http://localhost:8080';
+    this.apiUrl =
+      this.configService.get<string>('DOCLING_API_URL') ||
+      'http://localhost:8080';
     this.apiKey = this.configService.get<string>('DOCLING_API_KEY') || '';
 
     if (!this.apiKey) {
@@ -72,7 +80,10 @@ export class DoclingService {
    * Start async file conversion
    * POST /v1/convert/file/async
    */
-  private async startAsyncConversion(fileBuffer: Buffer, filename: string): Promise<string> {
+  private async startAsyncConversion(
+    fileBuffer: Buffer,
+    filename: string,
+  ): Promise<string> {
     const url = `${this.apiUrl}/v1/convert/file/async`;
 
     this.logger.log(`Starting async conversion for "${filename}"...`);
@@ -81,7 +92,7 @@ export class DoclingService {
     const blob = new Blob([new Uint8Array(fileBuffer)]);
     formData.append('files', blob, filename);
     formData.append('to_formats', 'md');
-    formData.append('do_ocr', 'true');
+    formData.append('do_ocr', 'false');
     formData.append('image_export_mode', 'embedded');
 
     const response = await this.fetchWithRetry(url, {
@@ -150,7 +161,9 @@ export class DoclingService {
         const status: TaskStatusResponse = await response.json();
         const taskStatus = status.task_status.toLowerCase();
 
-        this.logger.debug(`Task ${taskId} status: ${taskStatus} (attempt ${attempts})`);
+        this.logger.debug(
+          `Task ${taskId} status: ${taskStatus} (attempt ${attempts})`,
+        );
 
         if (taskStatus === 'success' || taskStatus === 'completed') {
           return;
@@ -169,7 +182,9 @@ export class DoclingService {
         }
 
         // Network error - log and continue polling
-        this.logger.warn(`Poll attempt ${attempts} failed: ${error.message}, retrying...`);
+        this.logger.warn(
+          `Poll attempt ${attempts} failed: ${error.message}, retrying...`,
+        );
         consecutiveErrors++;
         if (consecutiveErrors >= 10) {
           throw new HttpException(
@@ -214,7 +229,9 @@ export class DoclingService {
     const result: ConvertDocumentResponse = await response.json();
 
     if (result.status === 'failure') {
-      const errorMessages = result.errors?.map(e => e.error_message).join(', ') || 'Unknown error';
+      const errorMessages =
+        result.errors?.map((e) => e.error_message).join(', ') ||
+        'Unknown error';
       throw new HttpException(
         `Document conversion failed: ${errorMessages}`,
         HttpStatus.UNPROCESSABLE_ENTITY,
@@ -230,7 +247,9 @@ export class DoclingService {
       );
     }
 
-    this.logger.log(`Document converted successfully in ${result.processing_time}s`);
+    this.logger.log(
+      `Document converted successfully in ${result.processing_time}s`,
+    );
     return mdContent;
   }
 
@@ -262,6 +281,6 @@ export class DoclingService {
   }
 
   private delay(ms: number): Promise<void> {
-    return new Promise(resolve => setTimeout(resolve, ms));
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 }
