@@ -24,7 +24,6 @@ import {
 } from './dto/extract-tender.dto';
 import {
   FindInsightsDto,
-  FindInsightsResponseDto,
 } from './dto/find-insights.dto';
 import {
   AnalyzeDocumentDto,
@@ -359,7 +358,10 @@ export class TenderExtractionController {
   @ApiResponse({
     status: 200,
     description: 'Insights extracted successfully',
-    type: FindInsightsResponseDto,
+    schema: {
+      type: 'string',
+      example: 'EXECUTIVE SUMMARY:\nThis tender is for a construction project...\n\nKEY INSIGHTS:\n1. Budget: Estimated value of $5M...\n\nKEY DEADLINES:\n- Submission deadline: February 15, 2024 (30 days remaining)...',
+    },
   })
   @ApiResponse({
     status: 400,
@@ -372,7 +374,7 @@ export class TenderExtractionController {
   async findInsights(
     @Body() findInsightsDto: FindInsightsDto,
     @CurrentUser() user: any,
-  ): Promise<FindInsightsResponseDto> {
+  ): Promise<string> {
     if (!findInsightsDto.text && !findInsightsDto.fileId) {
       throw new BadRequestException(
         'Either text or fileId must be provided',
@@ -436,7 +438,10 @@ export class TenderExtractionController {
   @ApiResponse({
     status: 200,
     description: 'Insights extracted successfully from file',
-    type: FindInsightsResponseDto,
+    schema: {
+      type: 'string',
+      example: 'EXECUTIVE SUMMARY:\nThis tender is for a construction project...\n\nKEY INSIGHTS:\n1. Budget: Estimated value of $5M...\n\nKEY DEADLINES:\n- Submission deadline: February 15, 2024 (30 days remaining)...',
+    },
   })
   @ApiResponse({
     status: 400,
@@ -450,7 +455,7 @@ export class TenderExtractionController {
   async findInsightsFromFile(
     @UploadedFile() file: Express.Multer.File,
     @Body() body: { focusAreas?: string | string[] },
-  ): Promise<FindInsightsResponseDto> {
+  ): Promise<string> {
     if (!file) {
       throw new BadRequestException('No file uploaded');
     }
@@ -536,7 +541,7 @@ export class TenderExtractionController {
   async analyzeDocument(
     @Body() analyzeDocumentDto: AnalyzeDocumentDto,
     @CurrentUser() user: any,
-  ): Promise<AnalyzeDocumentResponseDto> {
+  ): Promise<string> {
     if (!analyzeDocumentDto.text && !analyzeDocumentDto.fileId) {
       throw new BadRequestException(
         'Either text or fileId must be provided',
@@ -625,7 +630,7 @@ export class TenderExtractionController {
       analysisType?: string;
       customQuestions?: string | string[];
     },
-  ): Promise<AnalyzeDocumentResponseDto> {
+  ): Promise<string> {
     if (!file) {
       throw new BadRequestException('No file uploaded');
     }

@@ -4,7 +4,6 @@ import { generateObject, generateText } from 'ai';
 import { z } from 'zod';
 import { TenderData } from './interfaces/tender-data.interface';
 import { FilesService } from '../files/files.service';
-import { InsightsResponse, TenderInsight } from './dto/find-insights.dto';
 import { DocumentAnalysis, AnalysisType } from './dto/analyze-document.dto';
 // import { DoclingService } from '../docling/docling.service';
 import { createOpenRouter, openrouter } from '@openrouter/ai-sdk-provider';
@@ -623,7 +622,7 @@ Extract the ${section.fields.length} fields (${section.fields.join(', ')}) and r
   async findInsights(
     documentContent: string,
     focusAreas?: string[],
-  ): Promise<InsightsResponse> {
+  ): Promise<string> {
     const startTime = Date.now();
 
     if (!documentContent || documentContent.trim().length === 0) {
@@ -639,41 +638,6 @@ Extract the ${section.fields.length} fields (${section.fields.join(', ')}) and r
         : documentContent;
 
     this.logger.log('Starting insights extraction...');
-
-    const insightsSchema = z.object({
-      insights: z.array(
-        z.object({
-          category: z.string(),
-          title: z.string(),
-          description: z.string(),
-          importance: z.enum(['critical', 'high', 'medium', 'low']),
-          actionRequired: z.boolean().optional(),
-          deadline: z.string().optional(),
-          relatedSection: z.string().optional(),
-        }),
-      ),
-      summary: z.string(),
-      keyDeadlines: z.array(
-        z.object({
-          event: z.string(),
-          date: z.string(),
-          daysRemaining: z.number().optional(),
-        }),
-      ),
-      riskFactors: z.array(
-        z.object({
-          risk: z.string(),
-          severity: z.enum(['high', 'medium', 'low']),
-          mitigation: z.string().optional(),
-        }),
-      ),
-      opportunities: z.array(
-        z.object({
-          opportunity: z.string(),
-          impact: z.enum(['high', 'medium', 'low']),
-        }),
-      ),
-    });
 
     const focusAreasText = focusAreas?.length
       ? `\n\nFOCUS AREAS: Pay special attention to these areas: ${focusAreas.join(', ')}`
@@ -693,15 +657,14 @@ For each insight, categorize by type (budget, timeline, technical, legal, eligib
 
 Today's date is: ${new Date().toISOString().split('T')[0]}
 
-Be thorough but concise. Focus on actionable insights.`;
+Be thorough but concise. Focus on actionable insights. Provide your analysis in a clear, well-structured text format.`;
 
     try {
       let result;
 
       if (isFile) {
-        result = await generateObject({
+        result = await generateText({
           model: this.model,
-          schema: insightsSchema,
           messages: [
             {
               role: 'user',
@@ -719,9 +682,8 @@ Be thorough but concise. Focus on actionable insights.`;
           maxRetries: 2,
         });
       } else {
-        result = await generateObject({
+        result = await generateText({
           model: this.model,
-          schema: insightsSchema,
           prompt: `${promptText}\n\nDOCUMENT:\n${processedContent}`,
           temperature: 0.2,
           maxRetries: 2,
@@ -730,17 +692,10 @@ Be thorough but concise. Focus on actionable insights.`;
 
       const processingTime = Date.now() - startTime;
       this.logger.log(
-        `Insights extraction completed in ${processingTime}ms. Found ${result.object.insights.length} insights.`,
+        `Insights extraction completed in ${processingTime}ms.`,
       );
 
-      return {
-        ...result.object,
-        metadata: {
-          analysisDate: new Date().toISOString(),
-          documentSource: isFile ? 'file' : 'text',
-          model: 'mistralai/devstral-2512',
-        },
-      };
+      return result.text;
     } catch (error) {
       this.logger.error('Error during insights extraction', error);
       throw new BadRequestException(
@@ -755,7 +710,7 @@ Be thorough but concise. Focus on actionable insights.`;
   async findInsightsFromFile(
     file: Express.Multer.File,
     focusAreas?: string[],
-  ): Promise<InsightsResponse> {
+  ): Promise<string> {
     const documentContent = await this.processFile(file);
     return this.findInsights(documentContent, focusAreas);
   }
@@ -767,7 +722,7 @@ Be thorough but concise. Focus on actionable insights.`;
     fileId: string,
     userId: string,
     focusAreas?: string[],
-  ): Promise<InsightsResponse> {
+  ): Promise<string> {
     const documentContent = await this.getUploadedFileContent(fileId, userId);
     return this.findInsights(documentContent, focusAreas);
   }
@@ -781,7 +736,7 @@ Be thorough but concise. Focus on actionable insights.`;
     documentContent: string,
     analysisType: AnalysisType = AnalysisType.COMPREHENSIVE,
     customQuestions?: string[],
-  ): Promise<DocumentAnalysis> {
+  ): Promise<string> {
     const startTime = Date.now();
 
     if (!documentContent || documentContent.trim().length === 0) {
@@ -798,19 +753,14 @@ Be thorough but concise. Focus on actionable insights.`;
 
     this.logger.log(`Starting ${analysisType} document analysis...`);
 
-    const analysisSchema = this.buildAnalysisSchema(
-      analysisType,
-      customQuestions,
-    );
     const promptText = this.buildAnalysisPrompt(analysisType, customQuestions);
 
     try {
       let result;
 
       if (isFile) {
-        result = await generateObject({
+        result = await generateText({
           model: this.model,
-          schema: analysisSchema,
           messages: [
             {
               role: 'user',
@@ -828,9 +778,8 @@ Be thorough but concise. Focus on actionable insights.`;
           maxRetries: 2,
         });
       } else {
-        result = await generateObject({
+        result = await generateText({
           model: this.model,
-          schema: analysisSchema,
           prompt: `${promptText}\n\nDOCUMENT:\n${processedContent}`,
           temperature: 0.1,
           maxRetries: 2,
@@ -840,16 +789,7 @@ Be thorough but concise. Focus on actionable insights.`;
       const processingTime = Date.now() - startTime;
       this.logger.log(`Document analysis completed in ${processingTime}ms`);
 
-      return {
-        ...result.object,
-        metadata: {
-          analysisDate: new Date().toISOString(),
-          analysisType,
-          documentSource: isFile ? 'file' : 'text',
-          model: 'mistralai/devstral-2512',
-          processingTime,
-        },
-      } as DocumentAnalysis;
+      return result.text;
     } catch (error) {
       this.logger.error('Error during document analysis', error);
       throw new BadRequestException(
@@ -865,7 +805,7 @@ Be thorough but concise. Focus on actionable insights.`;
     file: Express.Multer.File,
     analysisType?: AnalysisType,
     customQuestions?: string[],
-  ): Promise<DocumentAnalysis> {
+  ): Promise<string> {
     const documentContent = await this.processFile(file);
     return this.analyzeDocument(documentContent, analysisType, customQuestions);
   }
@@ -878,181 +818,9 @@ Be thorough but concise. Focus on actionable insights.`;
     userId: string,
     analysisType?: AnalysisType,
     customQuestions?: string[],
-  ): Promise<DocumentAnalysis> {
+  ): Promise<string> {
     const documentContent = await this.getUploadedFileContent(fileId, userId);
     return this.analyzeDocument(documentContent, analysisType, customQuestions);
-  }
-
-  private buildAnalysisSchema(
-    analysisType: AnalysisType,
-    customQuestions?: string[],
-  ): z.ZodObject<any> {
-    const baseSchema = {
-      documentType: z.string(),
-      documentTitle: z.string(),
-      issuingAuthority: z.string(),
-      recommendations: z.array(
-        z.object({
-          area: z.string(),
-          recommendation: z.string(),
-          priority: z.enum(['high', 'medium', 'low']),
-        }),
-      ),
-      warnings: z.array(
-        z.object({
-          type: z.string(),
-          message: z.string(),
-          severity: z.enum(['critical', 'warning', 'info']),
-        }),
-      ),
-    };
-
-    // Add analysis-type specific fields
-    const additionalFields: Record<string, z.ZodTypeAny> = {};
-
-    if (
-      analysisType === AnalysisType.COMPREHENSIVE ||
-      analysisType === AnalysisType.QUICK
-    ) {
-      additionalFields.sections = z.array(
-        z.object({
-          name: z.string(),
-          content: z.string(),
-          relevance: z.enum(['high', 'medium', 'low']),
-          keyPoints: z.array(z.string()),
-        }),
-      );
-      additionalFields.timeline = z.object({
-        issueDate: z.string().optional(),
-        submissionDeadline: z.string().optional(),
-        openingDate: z.string().optional(),
-        validityPeriod: z.string().optional(),
-        projectDuration: z.string().optional(),
-        milestones: z
-          .array(
-            z.object({
-              milestone: z.string(),
-              date: z.string().optional(),
-              description: z.string().optional(),
-            }),
-          )
-          .optional(),
-      });
-    }
-
-    if (
-      analysisType === AnalysisType.COMPREHENSIVE ||
-      analysisType === AnalysisType.ELIGIBILITY
-    ) {
-      additionalFields.eligibilityChecklist = z.array(
-        z.object({
-          criterion: z.string(),
-          description: z.string(),
-          isMandatory: z.boolean(),
-          documentationRequired: z.array(z.string()).optional(),
-        }),
-      );
-    }
-
-    if (
-      analysisType === AnalysisType.COMPREHENSIVE ||
-      analysisType === AnalysisType.TECHNICAL
-    ) {
-      additionalFields.technicalRequirements = z.array(
-        z.object({
-          requirement: z.string(),
-          category: z.string(),
-          priority: z.enum(['must-have', 'should-have', 'nice-to-have']),
-          specifications: z.string().optional(),
-        }),
-      );
-    }
-
-    if (
-      analysisType === AnalysisType.COMPREHENSIVE ||
-      analysisType === AnalysisType.FINANCIAL
-    ) {
-      additionalFields.financialAnalysis = z.object({
-        estimatedValue: z
-          .object({
-            amount: z.number(),
-            currency: z.string(),
-            formatted: z.string(),
-          })
-          .optional(),
-        bidSecurity: z
-          .object({
-            required: z.boolean(),
-            amount: z.number().optional(),
-            currency: z.string().optional(),
-            validityPeriod: z.string().optional(),
-          })
-          .optional(),
-        performanceBond: z
-          .object({
-            required: z.boolean(),
-            percentage: z.number().optional(),
-            details: z.string().optional(),
-          })
-          .optional(),
-        paymentTerms: z.array(z.string()).optional(),
-        financialQualifications: z.array(z.string()).optional(),
-      });
-    }
-
-    if (
-      analysisType === AnalysisType.COMPREHENSIVE ||
-      analysisType === AnalysisType.COMPLIANCE
-    ) {
-      additionalFields.complianceRequirements = z.array(
-        z.object({
-          requirement: z.string(),
-          category: z.string(),
-          isMandatory: z.boolean(),
-          penalty: z.string().optional(),
-        }),
-      );
-      additionalFields.submissionGuidelines = z.object({
-        format: z.string().optional(),
-        copies: z.string().optional(),
-        language: z.string().optional(),
-        submissionMethod: z.string().optional(),
-        address: z.string().optional(),
-        specialInstructions: z.array(z.string()).optional(),
-      });
-    }
-
-    if (analysisType === AnalysisType.COMPREHENSIVE) {
-      additionalFields.evaluation = z.object({
-        method: z.string().optional(),
-        criteria: z
-          .array(
-            z.object({
-              criterion: z.string(),
-              weight: z.string().optional(),
-              description: z.string().optional(),
-            }),
-          )
-          .optional(),
-        minimumScore: z.string().optional(),
-      });
-    }
-
-    if (customQuestions?.length) {
-      additionalFields.customAnswers = z.array(
-        z.object({
-          question: z.string(),
-          answer: z.string(),
-          confidence: z.enum(['high', 'medium', 'low']),
-          sourceSection: z.string().optional(),
-        }),
-      );
-    }
-
-    return z.object({
-      ...baseSchema,
-      ...additionalFields,
-    });
   }
 
   private buildAnalysisPrompt(
