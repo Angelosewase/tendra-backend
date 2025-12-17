@@ -22,7 +22,17 @@ import {
   ExtractTenderDto,
   ExtractTenderResponseDto,
 } from './dto/extract-tender.dto';
+import {
+  FindInsightsDto,
+  FindInsightsResponseDto,
+} from './dto/find-insights.dto';
+import {
+  AnalyzeDocumentDto,
+  AnalyzeDocumentResponseDto,
+  AnalysisType,
+} from './dto/analyze-document.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
 
 /**
  * Controller for tender document extraction using AI
@@ -315,6 +325,338 @@ export class TenderExtractionController {
       );
     }
   }
+
+  // ============ FIND INSIGHTS ENDPOINTS ============
+
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Post('find-insights')
+  @ApiOperation({
+    summary: 'Find insights from tender document text or uploaded file',
+    description:
+      'Analyzes a tender document and extracts key insights, deadlines, risks, and opportunities. Supports text input OR fileId for already uploaded files.',
+  })
+  @ApiBody({
+    type: FindInsightsDto,
+    description: 'Tender document text or file reference',
+    examples: {
+      'text-input': {
+        summary: 'Using text content',
+        value: {
+          text: 'TENDER NOTICE\n\nProcuring Entity: Ministry of Public Works...',
+          focusAreas: ['budget', 'timeline'],
+        },
+      },
+      'file-input': {
+        summary: 'Using uploaded file ID',
+        value: {
+          fileId: '507f1f77bcf86cd799439011',
+          focusAreas: ['requirements', 'eligibility'],
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Insights extracted successfully',
+    type: FindInsightsResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Bad request - invalid input or extraction failed',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized - invalid or missing JWT token',
+  })
+  async findInsights(
+    @Body() findInsightsDto: FindInsightsDto,
+    @CurrentUser() user: any,
+  ): Promise<FindInsightsResponseDto> {
+    if (!findInsightsDto.text && !findInsightsDto.fileId) {
+      throw new BadRequestException(
+        'Either text or fileId must be provided',
+      );
+    }
+
+    try {
+      if (findInsightsDto.fileId) {
+        return await this.tenderExtractionService.findInsightsFromUploadedFile(
+          findInsightsDto.fileId,
+          user._id.toString(),
+          findInsightsDto.focusAreas,
+        );
+      }
+
+      return await this.tenderExtractionService.findInsights(
+        findInsightsDto.text!,
+        findInsightsDto.focusAreas,
+      );
+    } catch (error) {
+      this.logger.error('Error finding insights', error);
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      throw new BadRequestException(
+        error instanceof Error
+          ? error.message
+          : 'Failed to extract insights',
+      );
+    }
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Post('find-insights-from-file')
+  @ApiOperation({
+    summary: 'Find insights from uploaded file',
+    description:
+      'Upload a PDF or text file and extract key insights, deadlines, risks, and opportunities.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: {
+          type: 'string',
+          format: 'binary',
+          description: 'PDF or text file containing the tender document',
+        },
+        focusAreas: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Specific areas to focus insights on',
+          example: ['budget', 'timeline', 'requirements'],
+        },
+      },
+      required: ['file'],
+    },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Insights extracted successfully from file',
+    type: FindInsightsResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Bad request - invalid file or extraction failed',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized - invalid or missing JWT token',
+  })
+  @UseInterceptors(FileInterceptor('file'))
+  async findInsightsFromFile(
+    @UploadedFile() file: Express.Multer.File,
+    @Body() body: { focusAreas?: string | string[] },
+  ): Promise<FindInsightsResponseDto> {
+    if (!file) {
+      throw new BadRequestException('No file uploaded');
+    }
+
+    try {
+      const focusAreas = body.focusAreas
+        ? Array.isArray(body.focusAreas)
+          ? body.focusAreas
+          : JSON.parse(body.focusAreas)
+        : undefined;
+
+      return await this.tenderExtractionService.findInsightsFromFile(
+        file,
+        focusAreas,
+      );
+    } catch (error) {
+      this.logger.error('Error finding insights from file', error);
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      throw new BadRequestException(
+        error instanceof Error
+          ? error.message
+          : 'Failed to extract insights from file',
+      );
+    }
+  }
+
+  // ============ ANALYZE DOCUMENT ENDPOINTS ============
+
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Post('analyze-document')
+  @ApiOperation({
+    summary: 'Analyze tender document comprehensively',
+    description:
+      'Performs comprehensive or focused analysis of a tender document. Supports text input OR fileId for already uploaded files. Available analysis types: comprehensive, quick, eligibility, technical, financial, compliance.',
+  })
+  @ApiBody({
+    type: AnalyzeDocumentDto,
+    description: 'Document content and analysis options',
+    examples: {
+      'comprehensive-text': {
+        summary: 'Comprehensive analysis with text',
+        value: {
+          text: 'TENDER NOTICE\n\nProcuring Entity: Ministry of Public Works...',
+          analysisType: 'comprehensive',
+        },
+      },
+      'eligibility-file': {
+        summary: 'Eligibility analysis with uploaded file',
+        value: {
+          fileId: '507f1f77bcf86cd799439011',
+          analysisType: 'eligibility',
+        },
+      },
+      'custom-questions': {
+        summary: 'Analysis with custom questions',
+        value: {
+          fileId: '507f1f77bcf86cd799439011',
+          analysisType: 'quick',
+          customQuestions: [
+            'What is the estimated budget?',
+            'What are the main eligibility requirements?',
+          ],
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Document analyzed successfully',
+    type: AnalyzeDocumentResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Bad request - invalid input or analysis failed',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized - invalid or missing JWT token',
+  })
+  async analyzeDocument(
+    @Body() analyzeDocumentDto: AnalyzeDocumentDto,
+    @CurrentUser() user: any,
+  ): Promise<AnalyzeDocumentResponseDto> {
+    if (!analyzeDocumentDto.text && !analyzeDocumentDto.fileId) {
+      throw new BadRequestException(
+        'Either text or fileId must be provided',
+      );
+    }
+
+    try {
+      if (analyzeDocumentDto.fileId) {
+        return await this.tenderExtractionService.analyzeDocumentFromUploadedFile(
+          analyzeDocumentDto.fileId,
+          user._id.toString(),
+          analyzeDocumentDto.analysisType,
+          analyzeDocumentDto.customQuestions,
+        );
+      }
+
+      return await this.tenderExtractionService.analyzeDocument(
+        analyzeDocumentDto.text!,
+        analyzeDocumentDto.analysisType,
+        analyzeDocumentDto.customQuestions,
+      );
+    } catch (error) {
+      this.logger.error('Error analyzing document', error);
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      throw new BadRequestException(
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze document',
+      );
+    }
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Post('analyze-document-from-file')
+  @ApiOperation({
+    summary: 'Analyze tender document from uploaded file',
+    description:
+      'Upload a PDF or text file and perform comprehensive or focused analysis. Available analysis types: comprehensive, quick, eligibility, technical, financial, compliance.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: {
+          type: 'string',
+          format: 'binary',
+          description: 'PDF or text file containing the tender document',
+        },
+        analysisType: {
+          type: 'string',
+          enum: ['comprehensive', 'quick', 'eligibility', 'technical', 'financial', 'compliance'],
+          description: 'Type of analysis to perform',
+          default: 'comprehensive',
+        },
+        customQuestions: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Custom questions to answer about the document',
+        },
+      },
+      required: ['file'],
+    },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Document analyzed successfully from file',
+    type: AnalyzeDocumentResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Bad request - invalid file or analysis failed',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized - invalid or missing JWT token',
+  })
+  @UseInterceptors(FileInterceptor('file'))
+  async analyzeDocumentFromFile(
+    @UploadedFile() file: Express.Multer.File,
+    @Body()
+    body: {
+      analysisType?: string;
+      customQuestions?: string | string[];
+    },
+  ): Promise<AnalyzeDocumentResponseDto> {
+    if (!file) {
+      throw new BadRequestException('No file uploaded');
+    }
+
+    try {
+      const analysisType = (body.analysisType as AnalysisType) || AnalysisType.COMPREHENSIVE;
+      const customQuestions = body.customQuestions
+        ? Array.isArray(body.customQuestions)
+          ? body.customQuestions
+          : JSON.parse(body.customQuestions)
+        : undefined;
+
+      return await this.tenderExtractionService.analyzeDocumentFromFile(
+        file,
+        analysisType,
+        customQuestions,
+      );
+    } catch (error) {
+      this.logger.error('Error analyzing document from file', error);
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      throw new BadRequestException(
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze document from file',
+      );
+    }
+  }
+
+  // ============ TEST ENDPOINT ============
 
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
